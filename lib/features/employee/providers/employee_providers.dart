@@ -133,7 +133,9 @@ final employeesProvider = FutureProvider<List<Employee>>((ref) async {
     final key = emp.employeeId.trim().isNotEmpty
         ? emp.employeeId.trim().toUpperCase()
         : '${emp.id}_$emailKey';
-    if (!emp.employeeId.startsWith('CAN-') &&
+    final empIdUpper = emp.employeeId.trim().toUpperCase();
+    if (!empIdUpper.startsWith('CAN-') &&
+        !empIdUpper.startsWith('PENDING_') &&
         emp.status.toLowerCase() != 'draft' &&
         seenKeys.add(key)) {
       uniqueEmployees.add(emp);
@@ -189,7 +191,9 @@ final allEmployeesProvider = FutureProvider<List<Employee>>((ref) async {
     final key = emp.employeeId.trim().isNotEmpty
         ? emp.employeeId.trim().toUpperCase()
         : '${emp.id}_$emailKey';
-    if (!emp.employeeId.startsWith('CAN-') &&
+    final empIdUpper = emp.employeeId.trim().toUpperCase();
+    if (!empIdUpper.startsWith('CAN-') &&
+        !empIdUpper.startsWith('PENDING_') &&
         emp.status.toLowerCase() != 'draft' &&
         seenKeys.add(key)) {
       uniqueEmployees.add(emp);

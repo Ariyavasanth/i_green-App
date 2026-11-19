@@ -361,6 +361,10 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     final result = <Employee>[];
 
     for (final emp in all) {
+      final empIdUpper = emp.employeeId.trim().toUpperCase();
+      if (empIdUpper.startsWith('CAN-') || empIdUpper.startsWith('PENDING_')) {
+        continue;
+      }
       final s = emp.status.trim().toLowerCase();
       if (s != 'archived' && s != 'deleted') {
         var updated = emp;
@@ -612,6 +616,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
         (e) => e.employeeId == saved.employeeId || e.id == assignedId,
       );
       _memoryEmployees.add(saved);
+      invalidateEmployeeCache();
       return saved;
     }
 
@@ -666,6 +671,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       } else {
         _memoryEmployees.add(emp);
       }
+      invalidateEmployeeCache();
       return;
     }
 
@@ -954,6 +960,10 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       }
 
       for (final emp in rawList) {
+        final empIdUpper = emp.employeeId.trim().toUpperCase();
+        if (empIdUpper.startsWith('CAN-') || empIdUpper.startsWith('PENDING_')) {
+          continue;
+        }
         final emailKey = emp.emailAddress.trim().toLowerCase();
         final idKey = 'id_${emp.id}';
         final isDuplicateEmpDoc = emp.employeeId.startsWith('EMP-') &&
@@ -2153,6 +2163,8 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
 
   @override
   Future<void> clearAllData() async {
+    _memoryEmployees.clear();
+    invalidateEmployeeCache();
     try {
       final emps = await _employeesRef.get();
       for (final doc in emps.docs) {
@@ -2289,6 +2301,10 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     final all = await getAllEmployees();
     final issues = <Map<String, dynamic>>[];
     for (final emp in all) {
+      final empIdUpper = emp.employeeId.trim().toUpperCase();
+      if (empIdUpper.startsWith('CAN-') || empIdUpper.startsWith('PENDING_')) {
+        continue;
+      }
       final s = emp.status.trim().toLowerCase();
       if (s == 'archived' || s == 'deleted') continue;
 

@@ -113,6 +113,7 @@ void main() {
     late FirebaseEmployeeRepository repository;
 
     setUp(() {
+      FirebaseEmployeeRepository.invalidateEmployeeCache();
       repository = FirebaseEmployeeRepository(isInMemory: true);
     });
 
@@ -568,12 +569,13 @@ void main() {
     late FirebaseEmployeeRepository repository;
 
     setUp(() {
+      FirebaseEmployeeRepository.invalidateEmployeeCache();
       repository = FirebaseEmployeeRepository(isInMemory: true);
     });
 
-    test('1. Generates sequential IDs starting at EMP-0001', () async {
+    test('1. Generates sequential IDs starting at IGT-0001', () async {
       final nextId1 = await repository.getNextEmployeeId();
-      expect(nextId1, 'EMP-0001');
+      expect(nextId1, 'IGT-0001');
 
       final emp1 = await repository.addEmployee(
         _createEmployee(
@@ -583,11 +585,11 @@ void main() {
           lastName: 'Emp',
         ),
       );
-      expect(emp1.employeeId, 'EMP-0001');
+      expect(emp1.employeeId, 'IGT-0001');
       expect(emp1.id, 1);
 
       final nextId2 = await repository.getNextEmployeeId();
-      expect(nextId2, 'EMP-0002');
+      expect(nextId2, 'IGT-0002');
 
       final emp2 = await repository.addEmployee(
         _createEmployee(
@@ -597,11 +599,11 @@ void main() {
           lastName: 'Emp',
         ),
       );
-      expect(emp2.employeeId, 'EMP-0002');
+      expect(emp2.employeeId, 'IGT-0002');
       expect(emp2.id, 2);
 
       final nextId3 = await repository.getNextEmployeeId();
-      expect(nextId3, 'EMP-0003');
+      expect(nextId3, 'IGT-0003');
     });
 
     test('2. Converting candidate or replacing CAN- ID uses sequential EMP ID', () async {
@@ -630,11 +632,11 @@ void main() {
       expect(converted.id, 2);
     });
 
-    test('3. Timestamp outliers (e.g. EMP-8392104) do not corrupt the sequence', () async {
+    test('3. Timestamp outliers (e.g. IGT-8392104) do not corrupt the sequence', () async {
       await repository.addEmployee(
         _createEmployee(
           id: 1,
-          employeeId: 'EMP-0001',
+          employeeId: 'IGT-0001',
           firstName: 'User One',
         ),
       );
@@ -643,14 +645,14 @@ void main() {
       await repository.updateEmployee(
         _createEmployee(
           id: 8392104,
-          employeeId: 'EMP-8392104',
+          employeeId: 'IGT-8392104',
           firstName: 'Legacy Timestamp',
         ),
       );
 
-      // The next ID should still be EMP-0002, not EMP-8392105!
+      // The next ID should still be IGT-0002, not IGT-8392105!
       final nextId = await repository.getNextEmployeeId();
-      expect(nextId, 'EMP-0002');
+      expect(nextId, 'IGT-0002');
 
       final emp2 = await repository.addEmployee(
         _createEmployee(
@@ -659,7 +661,7 @@ void main() {
           firstName: 'User Two',
         ),
       );
-      expect(emp2.employeeId, 'EMP-0002');
+      expect(emp2.employeeId, 'IGT-0002');
     });
 
     test('4. Employees are sorted in ascending sequential numerical order', () async {
