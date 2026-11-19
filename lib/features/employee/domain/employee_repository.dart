@@ -11,6 +11,7 @@ abstract class EmployeeRepository {
   Future<List<Employee>> getEmployees({bool forceRefresh = false});
   Future<List<Employee>> getAllEmployees({bool forceRefresh = false});
   Future<Employee?> getEmployeeById(int id);
+  Future<Employee?> getEmployeeByUid(String uid);
   Future<Employee> addEmployee(Employee employee);
   Future<void> updateEmployee(Employee employee);
   Future<void> updateBulkLeavePolicy({
@@ -21,7 +22,7 @@ abstract class EmployeeRepository {
     required bool requiresLeaveApproval,
     String? effectiveDate,
   });
-  Future<void> deleteEmployee(int id);
+  Future<void> deleteEmployee(int id, {String? employeeUid, String? employeeCode});
   Future<EmployeePhotoAsset> uploadEmployeeProfileImage({
     required String employeeId,
     required String role,

@@ -219,19 +219,18 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   }
 
   /// Returns the integer employee ID, prioritizing legitimate sequence numbers (< 100000).
-  /// Derives from the numeric portion of the Firestore document key or employee_id.
-  /// Eliminates uneven timestamp numbers and arbitrary hash fallbacks.
+  /// Preserves the stored id field whenever present; only derives from the doc key as legacy fallback.
   static int resolveEmployeeIntegerId(String docKey, [int? currentId]) {
-    // Derive from the numeric portion of the doc key (e.g. EMP-0002 → 2)
+    // 1. Keep existing legitimate sequence number if already stored in Firestore
+    if (currentId != null && currentId > 0 && currentId < 100000) return currentId;
+
+    // 2. Only if missing/unset, derive from numeric portion of docKey as legacy fallback
     final digits = docKey.trim().replaceAll(RegExp(r'\D'), '');
     final num = int.tryParse(digits) ?? 0;
     if (num > 0 && num < 100000) return num;
 
-    // Use currentId only if it is a legitimate sequence number, not a timestamp
-    if (currentId != null && currentId > 0 && currentId < 100000) return currentId;
-
-    if (num > 0) return num;
     if (currentId != null && currentId > 0) return currentId;
+    if (num > 0) return num;
 
     return 1;
   }
@@ -239,6 +238,11 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   // Helper: Map Firestore document data to Employee object
   Employee _employeeFromFirestore(Map<String, dynamic> map, String docId) {
     final mutableMap = Map<String, dynamic>.from(map);
+
+    // Read permanent immutable UID (stored in document or fallback to permanent docId)
+    final storedUid = (mutableMap['employee_uid'] ?? mutableMap['uid'])?.toString().trim() ?? '';
+    final resolvedUid = storedUid.isNotEmpty ? storedUid : docId.trim();
+    mutableMap['employee_uid'] = resolvedUid;
 
     final currentId = mutableMap['id'] as int?;
     final resolvedId = resolveEmployeeIntegerId(docId, currentId);
@@ -254,28 +258,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     if (rawEmpId.contains(' - ')) {
       rawEmpId = rawEmpId.replaceAll(' - ', '-');
     }
-    // If docId contains an organization dynamic prefix (e.g. "IGT-0001"), prioritize docId over stale "EMP-"
-    if (docId.trim().isNotEmpty && docId.contains('-')) {
-      final docPrefix = docId.trim().split('-').first.toUpperCase();
-      if (docPrefix != 'EMP' && docPrefix != 'TEMP') {
-        rawEmpId = docId.trim();
-      }
-    }
     mutableMap['employee_id'] = rawEmpId;
-
-    // Self-healing: if the document field in Firestore had stale EMP- or empty, fix it in the DB on read once:
-    if (docId.isNotEmpty && origStoredEmpId != rawEmpId && !rawEmpId.startsWith('EMP-') && !_healedDocs.contains('empId_$docId')) {
-      _healedDocs.add('empId_$docId');
-      _employeesRef.doc(docId).set({'employee_id': rawEmpId}, SetOptions(merge: true)).ignore();
-    }
-
-    // Self-healing: persist id back to Firestore once if it was missing, zero, or contaminated with a timestamp:
-    if (docId.isNotEmpty && (currentId == null || currentId == 0 || currentId >= 100000) && !_healedDocs.contains('id_$docId')) {
-      _healedDocs.add('id_$docId');
-      _employeesRef.doc(docId).set({
-        'id': resolvedId,
-      }, SetOptions(merge: true)).ignore();
-    }
 
     // Convert Firestore native array lists back to JSON strings for domain model compatibility
     if (mutableMap['education_items'] is List) {
@@ -439,17 +422,16 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     }
 
     final empId = employee.employeeId.trim();
+    final empUid = employee.employeeUid.trim();
 
-    // 1. Prevent self-reporting
-    final mgrDigits = managerId.replaceAll(RegExp(r'\D'), '');
-    final empDigits = empId.replaceAll(RegExp(r'\D'), '');
+    // 1. Prevent self-reporting (exact code/UID match, never strip prefixes)
     final isSameCode = (empId.isNotEmpty && managerId.toLowerCase() == empId.toLowerCase()) ||
-        (mgrDigits.isNotEmpty && empDigits.isNotEmpty && int.tryParse(mgrDigits) == int.tryParse(empDigits));
+        (empUid.isNotEmpty && managerId.toLowerCase() == empUid.toLowerCase());
 
     if (isSameCode) {
       throw ArgumentError('An employee cannot report to themselves.');
     }
-    if (employee.id != 0 && (managerId == employee.id.toString() || (mgrDigits.isNotEmpty && employee.id == int.tryParse(mgrDigits)))) {
+    if (employee.id != 0 && empId.isEmpty && managerId == employee.id.toString()) {
       throw ArgumentError('An employee cannot report to themselves.');
     }
 
@@ -457,14 +439,12 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     final all = await getAllEmployees();
     final manager = all.where((e) {
       final mIdLower = managerId.toLowerCase();
-      final eDigits = e.employeeId.replaceAll(RegExp(r'\D'), '');
-      final matchDigits = mgrDigits.isNotEmpty && eDigits.isNotEmpty && (int.tryParse(mgrDigits) == int.tryParse(eDigits));
+      final isUidMatch = e.employeeUid.isNotEmpty && e.employeeUid.trim().toLowerCase() == mIdLower;
+      final isCodeMatch = e.employeeId.isNotEmpty && e.employeeId.trim().toLowerCase() == mIdLower;
+      final isEmailMatch = e.emailAddress.isNotEmpty && e.emailAddress.trim().toLowerCase() == mIdLower;
+      final isLegacyIdMatch = e.id != 0 && e.employeeId.isEmpty && e.id.toString() == managerId;
 
-      return (e.employeeId.isNotEmpty &&
-              (e.employeeId.trim().toLowerCase() == mIdLower || matchDigits)) ||
-          (e.id != 0 && (e.id.toString() == managerId || (mgrDigits.isNotEmpty && e.id == int.tryParse(mgrDigits)))) ||
-          (e.emailAddress.isNotEmpty &&
-              e.emailAddress.trim().toLowerCase() == mIdLower);
+      return isUidMatch || isCodeMatch || isEmailMatch || isLegacyIdMatch;
     }).firstOrNull;
 
     if (manager == null) {
@@ -548,6 +528,47 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   }
 
   @override
+  Future<Employee?> getEmployeeByUid(String uid) async {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty) return null;
+
+    final inMem = _memoryEmployees.where((e) =>
+        (e.employeeUid.isNotEmpty && e.employeeUid == cleanUid) ||
+        (e.employeeId.isNotEmpty && e.employeeId.toLowerCase() == cleanUid.toLowerCase())
+    ).firstOrNull;
+    if (inMem != null) return inMem;
+    if (isInMemory) return null;
+
+    // 1. Direct document lookup by docId == cleanUid (O(1))
+    final doc = await _employeesRef.doc(cleanUid).get();
+    if (doc.exists && doc.data() != null) {
+      return _employeeFromFirestore(doc.data()!, doc.id);
+    }
+
+    // 2. Query by 'employee_uid' field
+    final byUidSnap = await _employeesRef
+        .where('employee_uid', isEqualTo: cleanUid)
+        .limit(1)
+        .get();
+    if (byUidSnap.docs.isNotEmpty) {
+      final d = byUidSnap.docs.first;
+      return _employeeFromFirestore(d.data(), d.id);
+    }
+
+    // 3. Query by 'employee_id' field (display code)
+    final byCodeSnap = await _employeesRef
+        .where('employee_id', isEqualTo: cleanUid)
+        .limit(1)
+        .get();
+    if (byCodeSnap.docs.isNotEmpty) {
+      final d = byCodeSnap.docs.first;
+      return _employeeFromFirestore(d.data(), d.id);
+    }
+
+    return null;
+  }
+
+  @override
   Future<Employee> addEmployee(Employee employee) async {
     await _validateReportingManager(employee, isUpdate: false);
     var emp = employee;
@@ -570,6 +591,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     }
 
     final docId = emp.employeeId;
+    final permanentUid = emp.employeeUid.isNotEmpty ? emp.employeeUid : docId;
+    emp = emp.copyWith(employeeUid: permanentUid);
+
     if (emp.profileImageUrl.isNotEmpty && !isInMemory) {
       final storageUrl = await _uploadEmployeePhotoToStorage(
         docId,
@@ -668,6 +692,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       emp = emp.copyWith(profileImageUrl: storageUrl);
     }
 
+    final existingUid = emp.employeeUid.isNotEmpty ? emp.employeeUid : docId;
+    emp = emp.copyWith(employeeUid: existingUid);
+
     final data = _employeeToFirestore(emp);
     await _employeesRef.doc(docId).set(data, SetOptions(merge: true));
     final idx = _memoryEmployees.indexWhere(
@@ -718,38 +745,56 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   }
 
   @override
-  Future<void> deleteEmployee(int id) async {
-    _memoryEmployees.removeWhere((e) => e.id == id);
+  Future<void> deleteEmployee(int id, {String? employeeUid, String? employeeCode}) async {
+    _memoryEmployees.removeWhere((e) =>
+        (employeeUid != null && employeeUid.isNotEmpty && e.employeeUid == employeeUid) ||
+        (employeeCode != null && employeeCode.isNotEmpty && e.employeeId == employeeCode) ||
+        (e.id == id && (employeeUid == null || employeeUid.isEmpty) && (employeeCode == null || employeeCode.isEmpty)));
     invalidateEmployeeCache();
     if (isInMemory) return;
 
-    // 1. Try querying by the stored integer 'id' field
-    final snapshot = await _employeesRef
-        .where('id', isEqualTo: id)
-        .limit(1)
-        .get();
-    if (snapshot.docs.isNotEmpty) {
-      await _employeesRef.doc(snapshot.docs.first.id).delete();
-      return;
+    // 1. Primary: Targeted deletion by immutable employeeUid
+    if (employeeUid != null && employeeUid.trim().isNotEmpty) {
+      final cleanUid = employeeUid.trim();
+      final directDoc = await _employeesRef.doc(cleanUid).get();
+      if (directDoc.exists) {
+        await directDoc.reference.delete();
+        return;
+      }
+      final uidSnap = await _employeesRef.where('employee_uid', isEqualTo: cleanUid).get();
+      for (final doc in uidSnap.docs) {
+        await doc.reference.delete();
+      }
+      if (uidSnap.docs.isNotEmpty) return;
     }
 
-    // 2. Try doc ID = id.toString() (e.g. "1", "2")
-    final doc = await _employeesRef.doc(id.toString()).get();
-    if (doc.exists) {
-      await _employeesRef.doc(id.toString()).delete();
-      return;
+    // 2. Secondary: Targeted deletion by exact employeeCode (e.g. "INGT-0002")
+    if (employeeCode != null && employeeCode.trim().isNotEmpty) {
+      final cleanCode = employeeCode.trim();
+      final directDoc = await _employeesRef.doc(cleanCode).get();
+      if (directDoc.exists) {
+        await directDoc.reference.delete();
+        return;
+      }
+      final codeSnap = await _employeesRef.where('employee_id', isEqualTo: cleanCode).get();
+      for (final doc in codeSnap.docs) {
+        await doc.reference.delete();
+      }
+      if (codeSnap.docs.isNotEmpty) return;
     }
 
-    // 3. Try querying by 'employee_id' field that contains the numeric part
-    //    (handles cases where id == hashCode of the employeeId doc key)
-    final allDocs = await _employeesRef.get();
-    for (final d in allDocs.docs) {
-      final data = d.data();
-      // Reconstruct the id that _employeeFromFirestore would have assigned
-      final docId = d.id;
-      final assignedId = resolveEmployeeIntegerId(docId, data['id'] as int?);
-      if (assignedId == id || data['id'] == id) {
-        await _employeesRef.doc(d.id).delete();
+    // 3. Fallback: by stored integer 'id' field if neither UID nor code was provided
+    if (id > 0) {
+      final snapshot = await _employeesRef
+          .where('id', isEqualTo: id)
+          .get();
+      if (snapshot.docs.length == 1) {
+        await snapshot.docs.first.reference.delete();
+        return;
+      }
+      final doc = await _employeesRef.doc(id.toString()).get();
+      if (doc.exists) {
+        await doc.reference.delete();
         return;
       }
     }
@@ -834,6 +879,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   static const Employee _superAdminMotherAccount = Employee(
     id: 1,
     employeeId: 'EMP-0001',
+    employeeUid: 'EMP-0001',
     firstName: 'Super',
     lastName: 'Admin',
     emailAddress: 'admin@company.com',

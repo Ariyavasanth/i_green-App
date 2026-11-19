@@ -116,6 +116,7 @@ class Employee {
   const Employee({
     required this.id,
     required this.employeeId,
+    this.employeeUid = '',
     required this.firstName,
     required this.lastName,
     required this.emailAddress,
@@ -733,6 +734,7 @@ class Employee {
 
   final int id;
   final String employeeId;
+  final String employeeUid;
   final String firstName;
   final String lastName;
   final String emailAddress;
@@ -940,6 +942,7 @@ class Employee {
       'phone_number': phoneNumber,
       'gender': gender,
       'dob': dob,
+      if (employeeUid.isNotEmpty) 'employee_uid': employeeUid,
       if (organizationId.isNotEmpty) 'organization_id': organizationId,
       'organization_name': organizationName,
       'department': department,
@@ -1081,6 +1084,7 @@ class Employee {
     return Employee(
       id: map['id'] as int? ?? 0,
       employeeId: map['employee_id'] as String? ?? '',
+      employeeUid: (map['employee_uid'] ?? map['uid'] ?? '').toString().trim(),
       firstName: map['first_name'] as String? ?? '',
       lastName: map['last_name'] as String? ?? '',
       emailAddress: map['email_address'] as String? ?? '',
@@ -1413,6 +1417,7 @@ class Employee {
   Employee copyWith({
     int? id,
     String? employeeId,
+    String? employeeUid,
     String? firstName,
     String? lastName,
     String? emailAddress,
@@ -1548,6 +1553,7 @@ class Employee {
     return Employee(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUid: employeeUid ?? this.employeeUid,
       firstName: firstName ?? this.firstName,
       lastName: lastName ?? this.lastName,
       emailAddress: emailAddress ?? this.emailAddress,
@@ -1695,14 +1701,18 @@ class Employee {
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is Employee &&
-        (id != 0 && other.id != 0
-            ? id == other.id
-            : employeeId.trim().toUpperCase() ==
-                  other.employeeId.trim().toUpperCase());
+    if (other is! Employee) return false;
+    if (employeeUid.isNotEmpty && other.employeeUid.isNotEmpty) {
+      return employeeUid == other.employeeUid;
+    }
+    return (id != 0 && other.id != 0
+        ? id == other.id
+        : employeeId.trim().toUpperCase() ==
+            other.employeeId.trim().toUpperCase());
   }
 
   @override
-  int get hashCode =>
-      id != 0 ? id.hashCode : employeeId.trim().toUpperCase().hashCode;
+  int get hashCode => employeeUid.isNotEmpty
+      ? employeeUid.hashCode
+      : (id != 0 ? id.hashCode : employeeId.trim().toUpperCase().hashCode);
 }

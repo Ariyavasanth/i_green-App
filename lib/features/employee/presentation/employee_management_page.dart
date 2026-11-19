@@ -772,7 +772,11 @@ class _EmployeeManagementPageState
     );
 
     if (confirm == true) {
-      await ref.read(employeeRepositoryProvider).deleteEmployee(emp.id);
+      await ref.read(employeeRepositoryProvider).deleteEmployee(
+        emp.id,
+        employeeUid: emp.employeeUid,
+        employeeCode: emp.employeeId,
+      );
       ref.invalidate(employeesProvider);
       if (!context.mounted) return;
       ScaffoldMessenger.of(

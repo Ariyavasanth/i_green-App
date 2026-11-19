@@ -109,14 +109,20 @@ class _CandidateConversionDialogState
           workLocation: _selectedLocation,
         ),
       ),
+    );
     final desigsAsync = ref.watch(
       filteredDesignationsProvider(
         DesignationFilter(
-          organizationName: _selectedOrg.isEmpty ? null : _selectedOrg,
-          departmentName: _selectedDepartment.isEmpty ? null : _selectedDepartment,
+          organizationName:
+              (_selectedOrg == null || _selectedOrg!.isEmpty) ? null : _selectedOrg,
+          departmentName:
+              (_selectedDepartment == null || _selectedDepartment!.isEmpty)
+                  ? null
+                  : _selectedDepartment,
         ),
       ),
     );
+    final employeesAsync = ref.watch(employeesProvider);
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
