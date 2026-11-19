@@ -5,7 +5,16 @@ abstract class SiteVisitAttendanceManagementRepository {
     String? visitDate,
     int? employeeId,
     String? siteName,
+    List<String>? visitDates,
   });
+
+  Future<List<SiteVisitRecord>> getSiteVisitsForDates({
+    required List<String> dates,
+    int? employeeId,
+    String? siteName,
+  });
+
+  void clearCache();
 
   Future<void> deleteSiteVisit(int id);
 }

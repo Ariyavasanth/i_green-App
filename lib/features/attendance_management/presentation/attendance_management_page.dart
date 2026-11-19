@@ -76,6 +76,32 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
   AttendanceViewMode _viewMode = AttendanceViewMode.matrix;
   int _currentPage = 1;
   int _rowsPerPage = 10;
+  final ScrollController _siteMatrixScrollController = ScrollController();
+  int? _siteMatrixLoadedDays;
+
+  int _calculateInitialSiteMatrixDays(double availableWidth) {
+    final matrixWidth = (availableWidth - 180).clamp(200.0, 3000.0);
+    final visibleCount = (matrixWidth / 68.0).ceil();
+    final totalDays = DateUtils.getDaysInMonth(_focusedMonth.year, _focusedMonth.month);
+    return (visibleCount + 4).clamp(8, totalDays);
+  }
+
+  void _onSiteMatrixScroll() {
+    if (!_siteMatrixScrollController.hasClients) return;
+    final pos = _siteMatrixScrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 120) {
+      final daysInMonth = DateUtils.getDaysInMonth(_focusedMonth.year, _focusedMonth.month);
+      final current = _siteMatrixLoadedDays ?? _calculateInitialSiteMatrixDays(MediaQuery.of(context).size.width);
+      if (current < daysInMonth) {
+        final next = (current + 7).clamp(current + 1, daysInMonth);
+        if (next != current) {
+          setState(() {
+            _siteMatrixLoadedDays = next;
+          });
+        }
+      }
+    }
+  }
 
   List<Employee> _getPaginatedEmployees(List<Employee> filteredList) {
     final startIndex = (_currentPage - 1) * _rowsPerPage;
@@ -88,10 +114,13 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
   void initState() {
     super.initState();
     _activeTab = widget.initialTab;
+    _siteMatrixScrollController.addListener(_onSiteMatrixScroll);
   }
 
   @override
   void dispose() {
+    _siteMatrixScrollController.removeListener(_onSiteMatrixScroll);
+    _siteMatrixScrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -229,7 +258,9 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
       builder: (ctx) => AdminManualSiteVisitDialog(
         existingVisit: visit,
         onSaved: () {
+          ref.read(siteVisitAttendanceManagementRepositoryProvider).clearCache();
           ref.invalidate(allSiteVisitsProvider);
+          ref.invalidate(siteVisitsForDatesProvider);
         },
       ),
     );
@@ -330,10 +361,31 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
           )))
         : const AsyncValue<List<AttendanceRecord>>.data([]);
 
-    final rawSiteVisitsAsync = (_activeTab == AttendanceCategoryTab.siteVisitAttendance ||
-            _activeTab == AttendanceCategoryTab.allEmployees)
-        ? ref.watch(allSiteVisitsProvider((visitDate: null, employeeId: null, siteName: null)))
-        : const AsyncValue<List<SiteVisitRecord>>.data([]);
+    final totalDaysInFocusedMonth = DateUtils.getDaysInMonth(_focusedMonth.year, _focusedMonth.month);
+    final currentSiteMatrixDays = (_siteMatrixLoadedDays ?? _calculateInitialSiteMatrixDays(MediaQuery.of(context).size.width))
+        .clamp(1, totalDaysInFocusedMonth);
+
+    final siteQueryDates = <String>[];
+    for (int day = 1; day <= currentSiteMatrixDays; day++) {
+      siteQueryDates.add(DateFormat('dd-MM-yyyy').format(DateTime(_focusedMonth.year, _focusedMonth.month, day)));
+    }
+    final now = DateTime.now();
+    if (now.year == _focusedMonth.year && now.month == _focusedMonth.month) {
+      final todayStr = DateFormat('dd-MM-yyyy').format(now);
+      if (!siteQueryDates.contains(todayStr)) {
+        siteQueryDates.add(todayStr);
+      }
+    }
+
+    final rawSiteVisitsAsync = (_activeTab == AttendanceCategoryTab.siteVisitAttendance)
+        ? ref.watch(siteVisitsForDatesProvider((
+            dates: siteQueryDates,
+            employeeId: _selectedEmployeeId,
+            siteName: _selectedSite != 'All' ? _selectedSite : null,
+          )))
+        : (_activeTab == AttendanceCategoryTab.allEmployees)
+            ? ref.watch(allSiteVisitsProvider((visitDate: null, employeeId: null, siteName: null)))
+            : const AsyncValue<List<SiteVisitRecord>>.data([]);
 
     final allEmployeesList = employeesAsync.valueOrNull ?? [];
     final siteVisitsAsync = employeesAsync.hasValue
@@ -362,6 +414,9 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
                 ref.invalidate(attendanceManagementStatsProvider);
                 ref.invalidate(attendanceManagementRecordsProvider);
                 ref.invalidate(attendanceManagementAuditProvider);
+                ref.read(siteVisitAttendanceManagementRepositoryProvider).clearCache();
+                ref.invalidate(siteVisitsForDatesProvider);
+                ref.invalidate(allSiteVisitsProvider);
                 await Future.delayed(const Duration(milliseconds: 300));
               },
               child: SingleChildScrollView(
@@ -396,6 +451,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
                       staticStatsAsync: staticStatsAsync,
                       staticRecordsAsync: activeStaticRecordsAsync,
                       siteVisitsAsync: siteVisitsAsync,
+                      siteMatrixDays: currentSiteMatrixDays,
                     ),
                   ],
                 ),
@@ -916,6 +972,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
     required AsyncValue<AttendanceManagementStats> staticStatsAsync,
     required AsyncValue<List<AttendanceRecord>> staticRecordsAsync,
     required AsyncValue<List<SiteVisitRecord>> siteVisitsAsync,
+    int siteMatrixDays = 10,
   }) {
     switch (_activeTab) {
       case AttendanceCategoryTab.allEmployees:
@@ -933,7 +990,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
         return _buildMonthlyResultView(isMobile, allEmployees, staticRecordsAsync);
 
       case AttendanceCategoryTab.siteVisitAttendance:
-        return _buildSiteVisitAttendanceView(isMobile, allEmployees, siteVisitsAsync);
+        return _buildSiteVisitAttendanceView(isMobile, allEmployees, siteVisitsAsync, siteMatrixDays);
 
       case AttendanceCategoryTab.attendanceSettings:
         return const AttendanceSettingsEmbeddedView();
@@ -1666,8 +1723,9 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
   Widget _buildSiteVisitAttendanceView(
     bool isMobile,
     List<Employee> allEmployees,
-    AsyncValue<List<SiteVisitRecord>> visitsAsync,
-  ) {
+    AsyncValue<List<SiteVisitRecord>> visitsAsync, [
+    int? daysToShow,
+  ]) {
     final allOnDuty = ref.watch(allOnDutyAssignmentsProvider((date: null, statusFilter: null, employeeId: null))).valueOrNull ?? [];
 
     return visitsAsync.when(
@@ -1686,7 +1744,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
             if (_viewMode == AttendanceViewMode.matrix) ...[
               _buildSiteVisitLegend(),
               const SizedBox(height: 12),
-              _buildSiteVisitMatrixView(filteredVisits, allEmployees, allOnDuty),
+              _buildSiteVisitMatrixView(filteredVisits, allEmployees, allOnDuty, daysToShow),
             ] else
               _buildSiteVisitTable(filteredVisits),
           ],
@@ -2497,6 +2555,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
                           onTap: () {
                             setState(() {
                               _focusedMonth = DateTime(tempYear, monthNum, 1);
+                              _siteMatrixLoadedDays = null;
                             });
                             Navigator.pop(ctx);
                           },
@@ -2585,6 +2644,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
                       onPressed: () {
                         setState(() {
                           _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month - 1, 1);
+                          _siteMatrixLoadedDays = null;
                         });
                       },
                     ),
@@ -2609,6 +2669,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
                       onPressed: () {
                         setState(() {
                           _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 1);
+                          _siteMatrixLoadedDays = null;
                         });
                       },
                     ),
@@ -3358,6 +3419,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
     List<SiteVisitRecord> visits,
     List<Employee> allEmployees, [
     List<OnDutyAssignment> odAssignments = const [],
+    int? daysToShowCount,
   ]) {
     if (visits.isEmpty && odAssignments.isEmpty) {
       return Card(
@@ -3400,6 +3462,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
     };
 
     final daysInMonth = DateUtils.getDaysInMonth(_focusedMonth.year, _focusedMonth.month);
+    final daysToShow = (daysToShowCount ?? daysInMonth).clamp(1, daysInMonth);
     final grouped = <String, Map<String, List<SiteVisitRecord>>>{};
 
     for (final v in visits) {
@@ -3419,207 +3482,324 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
       }
     }
 
+    final entriesList = grouped.entries.toList();
+    const double leftColWidth = 180.0;
+    const double dayColWidth = 68.0;
+    const double rowHeight = 52.0;
+    const double headerHeight = 48.0;
+
     return Card(
       elevation: 1,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
-            columns: [
-              const DataColumn(
-                label: SizedBox(
-                  width: 170,
-                  child: Text('Employee Name', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── FROZEN/STICKY FIRST COLUMN (Employee Name) ──
+            Container(
+              width: leftColWidth,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(right: BorderSide(color: Color(0xFFE2E8F0), width: 1.5)),
               ),
-              for (int day = 1; day <= daysInMonth; day++)
-                DataColumn(
-                  label: SizedBox(
-                    width: 68,
-                    child: Center(
-                      child: Text(
-                        '$day',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Header Cell
+                  Container(
+                    height: headerHeight,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    color: const Color(0xFFF1F5F9),
+                    alignment: Alignment.centerLeft,
+                    child: const Text(
+                      'Employee Name',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        color: Color(0xFF1E293B),
                       ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                ),
-            ],
-            rows: grouped.entries.map((entry) {
-              final empName = entry.key;
-              final dateMap = entry.value;
-
-              final allEmpVisits = dateMap.values.expand((list) => list).toList();
-              final firstVisit = allEmpVisits.isNotEmpty ? allEmpVisits.first : null;
-              final odMatch = odAssignments.where((od) => od.employeeName.trim().toLowerCase() == empName.trim().toLowerCase()).firstOrNull;
-              final emp = firstVisit != null
-                  ? (empMapById[firstVisit.employeeId] ?? empMapByName[empName.trim().toLowerCase()])
-                  : (empMapByName[empName.trim().toLowerCase()] ?? (odMatch != null ? empMapById[odMatch.employeeId] : null));
-              final empPhotoUrl = emp?.profileImageUrl.trim() ?? '';
-
-              return DataRow(
-                cells: [
-                  DataCell(
-                    SizedBox(
-                      width: 170,
-                      child: Row(
-                        children: [
-                          if (empPhotoUrl.isNotEmpty)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(14),
-                              child: SizedBox(
-                                width: 28,
-                                height: 28,
-                                child: SmartNetworkImage(
-                                  url: empPhotoUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_) => CircleAvatar(
-                                    radius: 14,
-                                    backgroundColor: const Color(0xFF9CC70A).withValues(alpha: 0.2),
-                                    child: Text(
-                                      empName.trim().isNotEmpty
-                                          ? empName.trim().split(' ').map((e) => e.isNotEmpty ? e[0] : '').take(2).join('').toUpperCase()
-                                          : 'E',
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF414A51)),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            CircleAvatar(
-                              radius: 14,
-                              backgroundColor: const Color(0xFF9CC70A).withValues(alpha: 0.2),
-                              child: Text(
-                                empName.trim().isNotEmpty
-                                    ? empName.trim().split(' ').map((e) => e.isNotEmpty ? e[0] : '').take(2).join('').toUpperCase()
-                                    : 'E',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF414A51)),
-                              ),
-                            ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              empName,
-                              style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  for (int day = 1; day <= daysInMonth; day++) ...[
+                  const Divider(height: 1, thickness: 1, color: Color(0xFFE2E8F0)),
+                  // Employee Rows
+                  for (final entry in entriesList) ...[
                     (() {
-                      final dayDate = DateTime(_focusedMonth.year, _focusedMonth.month, day);
-                      final dateStr = DateFormat('dd-MM-yyyy').format(dayDate);
-                      final dayVisits = dateMap[dateStr] ?? [];
+                      final empName = entry.key;
+                      final dateMap = entry.value;
+                      final allEmpVisits = dateMap.values.expand((list) => list).toList();
+                      final firstVisit = allEmpVisits.isNotEmpty ? allEmpVisits.first : null;
+                      final odMatch = odAssignments.where((od) => od.employeeName.trim().toLowerCase() == empName.trim().toLowerCase()).firstOrNull;
+                      final emp = firstVisit != null
+                          ? (empMapById[firstVisit.employeeId] ?? empMapByName[empName.trim().toLowerCase()])
+                          : (empMapByName[empName.trim().toLowerCase()] ?? (odMatch != null ? empMapById[odMatch.employeeId] : null));
+                      final empPhotoUrl = emp?.profileImageUrl.trim() ?? '';
 
-                      final dayOD = odAssignments.where((od) {
-                        final empMatch = (emp != null && od.employeeId == emp.id) ||
-                            od.employeeName.trim().toLowerCase() == empName.trim().toLowerCase();
-                        final dateMatch = _normalizeDateStr(od.date) == dateStr;
-                        return empMatch && dateMatch;
-                      }).toList();
-
-                      if (dayVisits.isEmpty && dayOD.isEmpty) {
-                        return const DataCell(
-                          SizedBox(
-                            width: 68,
-                            child: Center(child: Text('-', style: TextStyle(color: Colors.grey))),
-                          ),
-                        );
-                      }
-
-                      if (dayVisits.isEmpty && dayOD.isNotEmpty) {
-                        return DataCell(
-                          SizedBox(
-                            width: 68,
-                            child: Center(
-                              child: InkWell(
-                                onTap: () => _openDaySiteTimelineDialog(empName, dateStr, dayVisits, dayOD),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE0F2FE),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFF0369A1).withValues(alpha: 0.5)),
-                                  ),
-                                  child: const Text(
-                                    'OD',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFF0369A1),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-
-                      final isOnOD = dayOD.isNotEmpty;
-                      final badgeBgColor = isOnOD
-                          ? const Color(0xFFE0F2FE)
-                          : const Color(0xFF9CC70A).withValues(alpha: 0.15);
-                      final badgeBorderColor = isOnOD
-                          ? const Color(0xFF0369A1).withValues(alpha: 0.5)
-                          : const Color(0xFF9CC70A);
-                      final badgeContentColor = isOnOD
-                          ? const Color(0xFF0369A1)
-                          : const Color(0xFF414A51);
-
-                      return DataCell(
-                        SizedBox(
-                          width: 68,
-                          child: Center(
-                            child: InkWell(
-                              onTap: () => _openDaySiteTimelineDialog(empName, dateStr, dayVisits, dayOD),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: badgeBgColor,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: badgeBorderColor),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.location_on,
-                                      size: 13,
-                                      color: badgeContentColor,
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Text(
-                                      '${dayVisits.length} ${dayVisits.length == 1 ? 'site' : 'sites'}',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: badgeContentColor,
+                      return Container(
+                        height: rowHeight,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          children: [
+                            if (empPhotoUrl.isNotEmpty)
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(14),
+                                child: SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: SmartNetworkImage(
+                                    url: empPhotoUrl,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_) => CircleAvatar(
+                                      radius: 14,
+                                      backgroundColor: const Color(0xFF9CC70A).withValues(alpha: 0.2),
+                                      child: Text(
+                                        empName.trim().isNotEmpty
+                                            ? empName.trim().split(' ').map((e) => e.isNotEmpty ? e[0] : '').take(2).join('').toUpperCase()
+                                            : 'E',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF414A51)),
                                       ),
                                     ),
-                                  ],
+                                  ),
+                                ),
+                              )
+                            else
+                              CircleAvatar(
+                                radius: 14,
+                                backgroundColor: const Color(0xFF9CC70A).withValues(alpha: 0.2),
+                                child: Text(
+                                  empName.trim().isNotEmpty
+                                      ? empName.trim().split(' ').map((e) => e.isNotEmpty ? e[0] : '').take(2).join('').toUpperCase()
+                                      : 'E',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF414A51)),
                                 ),
                               ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                empName,
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       );
                     })(),
+                    const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                   ],
                 ],
-              );
-            }).toList(),
-          ),
+              ),
+            ),
+
+            // ── HORIZONTALLY SCROLLABLE DAYS MATRIX ──
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _siteMatrixScrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const ClampingScrollPhysics(),
+                child: SizedBox(
+                  width: daysToShow * dayColWidth + (daysToShow < daysInMonth ? 70.0 : 0.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Days Header Row
+                      Container(
+                        height: headerHeight,
+                        color: const Color(0xFFF1F5F9),
+                        child: Row(
+                          children: [
+                            for (int day = 1; day <= daysToShow; day++)
+                              SizedBox(
+                                width: dayColWidth,
+                                child: Center(
+                                  child: Text(
+                                    '$day',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                      color: Color(0xFF1E293B),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (daysToShow < daysInMonth)
+                              SizedBox(
+                                width: 70,
+                                child: Center(
+                                  child: InkWell(
+                                    onTap: () {
+                                      final next = (daysToShow + 7).clamp(daysToShow + 1, daysInMonth);
+                                      setState(() {
+                                        _siteMatrixLoadedDays = next;
+                                      });
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE2E8F0),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            '+${daysInMonth - daysToShow}',
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF475569),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          const Icon(Icons.arrow_forward_ios, size: 8, color: Color(0xFF475569)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1, thickness: 1, color: Color(0xFFE2E8F0)),
+
+                      // Days Data Rows
+                      for (final entry in entriesList) ...[
+                        (() {
+                          final empName = entry.key;
+                          final dateMap = entry.value;
+                          final allEmpVisits = dateMap.values.expand((list) => list).toList();
+                          final firstVisit = allEmpVisits.isNotEmpty ? allEmpVisits.first : null;
+                          final odMatch = odAssignments.where((od) => od.employeeName.trim().toLowerCase() == empName.trim().toLowerCase()).firstOrNull;
+                          final emp = firstVisit != null
+                              ? (empMapById[firstVisit.employeeId] ?? empMapByName[empName.trim().toLowerCase()])
+                              : (empMapByName[empName.trim().toLowerCase()] ?? (odMatch != null ? empMapById[odMatch.employeeId] : null));
+
+                          return Container(
+                            height: rowHeight,
+                            color: Colors.white,
+                            child: Row(
+                              children: [
+                                for (int day = 1; day <= daysToShow; day++) ...[
+                                  (() {
+                                    final dayDate = DateTime(_focusedMonth.year, _focusedMonth.month, day);
+                                    final dateStr = DateFormat('dd-MM-yyyy').format(dayDate);
+                                    final dayVisits = dateMap[dateStr] ?? [];
+
+                                    final dayOD = odAssignments.where((od) {
+                                      final empMatch = (emp != null && od.employeeId == emp.id) ||
+                                          od.employeeName.trim().toLowerCase() == empName.trim().toLowerCase();
+                                      final dateMatch = _normalizeDateStr(od.date) == dateStr;
+                                      return empMatch && dateMatch;
+                                    }).toList();
+
+                                    if (dayVisits.isEmpty && dayOD.isEmpty) {
+                                      return const SizedBox(
+                                        width: dayColWidth,
+                                        child: Center(child: Text('-', style: TextStyle(color: Colors.grey))),
+                                      );
+                                    }
+
+                                    if (dayVisits.isEmpty && dayOD.isNotEmpty) {
+                                      return SizedBox(
+                                        width: dayColWidth,
+                                        child: Center(
+                                          child: InkWell(
+                                            onTap: () => _openDaySiteTimelineDialog(empName, dateStr, dayVisits, dayOD),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFE0F2FE),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: const Color(0xFF0369A1).withValues(alpha: 0.5)),
+                                              ),
+                                              child: const Text(
+                                                'OD',
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Color(0xFF0369A1),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }
+
+                                    final isOnOD = dayOD.isNotEmpty;
+                                    final badgeBgColor = isOnOD
+                                        ? const Color(0xFFE0F2FE)
+                                        : const Color(0xFF9CC70A).withValues(alpha: 0.15);
+                                    final badgeBorderColor = isOnOD
+                                        ? const Color(0xFF0369A1).withValues(alpha: 0.5)
+                                        : const Color(0xFF9CC70A);
+                                    final badgeContentColor = isOnOD
+                                        ? const Color(0xFF0369A1)
+                                        : const Color(0xFF414A51);
+
+                                    return SizedBox(
+                                      width: dayColWidth,
+                                      child: Center(
+                                        child: InkWell(
+                                          onTap: () => _openDaySiteTimelineDialog(empName, dateStr, dayVisits, dayOD),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: badgeBgColor,
+                                              borderRadius: BorderRadius.circular(6),
+                                              border: Border.all(color: badgeBorderColor),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.location_on,
+                                                  size: 13,
+                                                  color: badgeContentColor,
+                                                ),
+                                                const SizedBox(width: 2),
+                                                Text(
+                                                  '${dayVisits.length} ${dayVisits.length == 1 ? 'site' : 'sites'}',
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: badgeContentColor,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  })(),
+                                ],
+                                if (daysToShow < daysInMonth)
+                                  const SizedBox(
+                                    width: 70,
+                                    child: Center(
+                                      child: Text('...', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11)),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        })(),
+                        const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
+  }
   }
 
   Widget _buildSiteVisitTable(List<SiteVisitRecord> visits) {
