@@ -1250,6 +1250,9 @@ class _AssignOnDutyDialogState extends ConsumerState<AssignOnDutyDialog> {
       final newAssignment = OnDutyAssignment(
         id: 0,
         employeeId: _selectedEmployee!.id,
+        employeeUid: _selectedEmployee!.employeeUid.isNotEmpty ? _selectedEmployee!.employeeUid : _selectedEmployee!.employeeId,
+        employeeCode: _selectedEmployee!.employeeId,
+        organizationId: _selectedEmployee!.organizationId,
         employeeName: _selectedEmployee!.fullName.trim().isNotEmpty
             ? _selectedEmployee!.fullName
             : _getEmployeeLabel(_selectedEmployee!),
@@ -1414,6 +1417,9 @@ class _AssignOnDutyDialogState extends ConsumerState<AssignOnDutyDialog> {
         final assignment = OnDutyAssignment(
           id: 0,
           employeeId: _selectedEmployee!.id,
+          employeeUid: _selectedEmployee!.employeeUid.isNotEmpty ? _selectedEmployee!.employeeUid : _selectedEmployee!.employeeId,
+          employeeCode: _selectedEmployee!.employeeId,
+          organizationId: _selectedEmployee!.organizationId,
           employeeName: _selectedEmployee!.fullName.trim().isNotEmpty
               ? _selectedEmployee!.fullName
               : _getEmployeeLabel(_selectedEmployee!),

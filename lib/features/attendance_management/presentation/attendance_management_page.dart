@@ -3800,7 +3800,6 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
       ),
     );
   }
-  }
 
   Widget _buildSiteVisitTable(List<SiteVisitRecord> visits) {
     if (visits.isEmpty) {

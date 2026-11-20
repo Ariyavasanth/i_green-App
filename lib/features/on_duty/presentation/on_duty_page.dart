@@ -87,6 +87,34 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
     }
   }
 
+  bool _isMyAssignment(OnDutyAssignment item, Employee currentEmp) {
+    // 1. Organization boundary: If organizationId is present on both, it MUST match
+    if (item.organizationId != null && item.organizationId!.isNotEmpty && currentEmp.organizationId.isNotEmpty) {
+      if (item.organizationId != currentEmp.organizationId) return false;
+    }
+
+    // 2. Permanent UID: If employeeUid is present on both, it MUST match
+    if (item.employeeUid != null && item.employeeUid!.isNotEmpty && currentEmp.employeeUid.isNotEmpty) {
+      return item.employeeUid == currentEmp.employeeUid;
+    }
+
+    // 3. Employee Code: If employeeCode is present on item and currentEmp has employeeId, it MUST match
+    if (item.employeeCode != null && item.employeeCode!.isNotEmpty && currentEmp.employeeId.isNotEmpty) {
+      return item.employeeCode == currentEmp.employeeId;
+    }
+
+    // 4. Employee Name verification: prevents cross-employee collision with shared legacy integer IDs
+    if (item.employeeName.trim().isNotEmpty && currentEmp.fullName.trim().isNotEmpty) {
+      final nameItem = item.employeeName.trim().toLowerCase();
+      final nameEmp = currentEmp.fullName.trim().toLowerCase();
+      if (nameItem != nameEmp && !nameEmp.contains(nameItem) && !nameItem.contains(nameEmp)) {
+        return false;
+      }
+    }
+
+    return item.employeeId == currentEmp.id;
+  }
+
   @override
   Widget build(BuildContext context) {
     final currentEmp = ref.watch(currentEmployeeProvider);
@@ -147,7 +175,10 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
               children: [
                 // KPI Stat Cards
                 todayAssignmentsAsync.when(
-                  data: (todayList) => _buildKpiGrid(todayList, isMobile),
+                  data: (todayList) {
+                    final myTodayList = todayList.where((item) => _isMyAssignment(item, currentEmp)).toList();
+                    return _buildKpiGrid(myTodayList, isMobile);
+                  },
                   loading: () => _buildKpiGrid([], isMobile),
                   error: (_, _) => _buildKpiGrid([], isMobile),
                 ),
@@ -156,7 +187,7 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
                 // Active Live On-Duty Card (Smooth rendering without flickering)
                 () {
                   final activeOD = activeOnDutyAsync.valueOrNull;
-                  if (activeOD != null && activeOD.isOngoing) {
+                  if (activeOD != null && activeOD.isOngoing && _isMyAssignment(activeOD, currentEmp)) {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 16),
                       child: EmployeeOnDutyCard(assignment: activeOD),
@@ -180,7 +211,8 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
                       ),
                     );
                   }
-                  final list = assignments ?? [];
+                  final rawList = assignments ?? [];
+                  final list = rawList.where((item) => _isMyAssignment(item, currentEmp)).toList();
                   final filtered = list.where((item) {
                     if (_searchQuery.trim().isEmpty) return true;
                     final q = _searchQuery.toLowerCase();

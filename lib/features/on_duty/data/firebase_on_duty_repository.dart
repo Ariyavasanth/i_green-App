@@ -41,6 +41,9 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
     String? date,
     String? statusFilter,
     int? employeeId,
+    String? employeeUid,
+    String? employeeCode,
+    String? organizationId,
   }) async {
     try {
       final snapshot = await _collection.get();
@@ -52,7 +55,36 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
         items = items.where((item) => item.date == date).toList();
       }
 
-      if (employeeId != null && employeeId != 0) {
+      if (organizationId != null && organizationId.isNotEmpty) {
+        items = items.where((item) {
+          if (item.organizationId != null && item.organizationId!.isNotEmpty) {
+            return item.organizationId == organizationId;
+          }
+          return true;
+        }).toList();
+      }
+
+      if (employeeUid != null && employeeUid.isNotEmpty) {
+        items = items.where((item) {
+          if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
+            return item.employeeUid == employeeUid;
+          }
+          if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
+            return item.employeeCode == employeeUid;
+          }
+          return employeeId != null && employeeId != 0 ? item.employeeId == employeeId : true;
+        }).toList();
+      } else if (employeeCode != null && employeeCode.isNotEmpty) {
+        items = items.where((item) {
+          if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
+            return item.employeeCode == employeeCode;
+          }
+          if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
+            return item.employeeUid == employeeCode;
+          }
+          return employeeId != null && employeeId != 0 ? item.employeeId == employeeId : true;
+        }).toList();
+      } else if (employeeId != null && employeeId != 0) {
         items = items.where((item) => item.employeeId == employeeId).toList();
       }
 
@@ -84,13 +116,36 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
   }
 
   @override
-  Future<OnDutyAssignment?> getActiveAssignmentForEmployee(int employeeId) async {
+  Future<OnDutyAssignment?> getActiveAssignmentForEmployee(
+    int employeeId, {
+    String? employeeUid,
+    String? employeeCode,
+    String? organizationId,
+  }) async {
     try {
       final snapshot = await _collection.get();
 
       final activeItems = snapshot.docs
           .map((doc) => OnDutyAssignment.fromMap({...doc.data(), 'id': int.tryParse(doc.id) ?? doc.data()['id'] ?? 0}))
           .where((item) {
+            if (organizationId != null && organizationId.isNotEmpty) {
+              if (item.organizationId != null && item.organizationId!.isNotEmpty && item.organizationId != organizationId) {
+                return false;
+              }
+            }
+            if (employeeUid != null && employeeUid.isNotEmpty) {
+              if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
+                return item.employeeUid == employeeUid && item.isOngoing;
+              }
+              if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
+                return item.employeeCode == employeeUid && item.isOngoing;
+              }
+            }
+            if (employeeCode != null && employeeCode.isNotEmpty) {
+              if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
+                return item.employeeCode == employeeCode && item.isOngoing;
+              }
+            }
             final matchesEmp = item.employeeId == employeeId || employeeId == 0;
             return matchesEmp && item.isOngoing;
           })

@@ -4,6 +4,9 @@ class OnDutyAssignment {
   const OnDutyAssignment({
     required this.id,
     required this.employeeId,
+    this.employeeUid,
+    this.employeeCode,
+    this.organizationId,
     required this.employeeName,
     required this.odType,
     required this.purpose,
@@ -73,6 +76,9 @@ class OnDutyAssignment {
 
   final int id;
   final int employeeId;
+  final String? employeeUid;
+  final String? employeeCode;
+  final String? organizationId;
   final String employeeName;
   final String? projectCode;
   final String? projectId;
@@ -327,6 +333,9 @@ class OnDutyAssignment {
   Map<String, dynamic> toMap() => {
         if (id != 0) 'id': id,
         'employee_id': employeeId,
+        if (employeeUid != null && employeeUid!.isNotEmpty) 'employee_uid': employeeUid,
+        if (employeeCode != null && employeeCode!.isNotEmpty) 'employee_code': employeeCode,
+        if (organizationId != null && organizationId!.isNotEmpty) 'organization_id': organizationId,
         'employee_name': employeeName,
         'od_type': odType,
         'purpose': purpose,
@@ -509,6 +518,9 @@ class OnDutyAssignment {
     return OnDutyAssignment(
       id: parseId(map['id']),
       employeeId: parseId(map['employee_id']),
+      employeeUid: (map['employee_uid'] ?? map['uid'])?.toString(),
+      employeeCode: (map['employee_code'] ?? (map['employee_id'] is String ? map['employee_id'] : null))?.toString(),
+      organizationId: (map['organization_id'] ?? map['organizationId'] ?? map['org_id'])?.toString(),
       employeeName: map['employee_name']?.toString() ?? '',
       odType: map['od_type']?.toString() ?? map['task']?.toString() ?? 'Customer Visit',
       purpose: map['purpose']?.toString() ?? map['task']?.toString() ?? '',
@@ -591,6 +603,9 @@ class OnDutyAssignment {
   OnDutyAssignment copyWith({
     int? id,
     int? employeeId,
+    String? employeeUid,
+    String? employeeCode,
+    String? organizationId,
     String? employeeName,
     String? odType,
     String? purpose,
@@ -660,6 +675,9 @@ class OnDutyAssignment {
     return OnDutyAssignment(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUid: employeeUid ?? this.employeeUid,
+      employeeCode: employeeCode ?? this.employeeCode,
+      organizationId: organizationId ?? this.organizationId,
       employeeName: employeeName ?? this.employeeName,
       projectCode: projectCode ?? this.projectCode,
       projectId: projectId ?? this.projectId,

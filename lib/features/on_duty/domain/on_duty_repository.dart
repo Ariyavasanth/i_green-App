@@ -10,9 +10,17 @@ abstract class OnDutyRepository {
     String? date,
     String? statusFilter,
     int? employeeId,
+    String? employeeUid,
+    String? employeeCode,
+    String? organizationId,
   });
 
-  Future<OnDutyAssignment?> getActiveAssignmentForEmployee(int employeeId);
+  Future<OnDutyAssignment?> getActiveAssignmentForEmployee(
+    int employeeId, {
+    String? employeeUid,
+    String? employeeCode,
+    String? organizationId,
+  });
 
   Future<OnDutyAssignment?> getAssignmentById(int id);
 
