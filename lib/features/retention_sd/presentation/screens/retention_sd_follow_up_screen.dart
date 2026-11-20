@@ -355,7 +355,12 @@ class _RetentionSdFollowUpScreenState
     DateTime? retDueDate;
     DateTime? sdDueDate;
     DateTime? bgExpiryDate;
-    String division = ProjectDivisions.values.first;
+    final availableDivisions =
+        ref.read(projectDivisionsStreamProvider).valueOrNull ??
+            ProjectDivisions.values;
+    String division = availableDivisions.isNotEmpty
+        ? availableDivisions.first
+        : ProjectDivisions.values.first;
 
     await showDialog(
       context: context,
@@ -398,7 +403,7 @@ class _RetentionSdFollowUpScreenState
                   DropdownButtonFormField<String>(
                     value: division,
                     decoration: const InputDecoration(labelText: 'Division'),
-                    items: ProjectDivisions.values
+                    items: availableDivisions
                         .map((d) => DropdownMenuItem(value: d, child: Text(d)))
                         .toList(),
                     onChanged: (v) => setDlgState(() => division = v ?? division),
@@ -671,7 +676,10 @@ class _RetentionSdFollowUpScreenState
 
   Widget _buildDivisionSelector(String? selectedDivision) {
     final effectiveSelected = selectedDivision ?? 'All';
-    final options = ['All', ...ProjectDivisions.values];
+    final divisions =
+        ref.watch(projectDivisionsStreamProvider).valueOrNull ??
+            ProjectDivisions.values;
+    final options = ['All', ...divisions];
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

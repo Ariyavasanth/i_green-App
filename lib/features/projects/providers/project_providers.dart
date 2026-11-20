@@ -15,6 +15,12 @@ final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
   return FirebaseProjectRepository();
 });
 
+/// Real-time stream of all project divisions (default predefined + custom from Firestore master data).
+final projectDivisionsStreamProvider = StreamProvider<List<String>>((ref) {
+  final repo = ref.watch(projectRepositoryProvider);
+  return repo.watchDivisions();
+});
+
 /// Selected division filter across project lists and reports (null = All).
 final selectedDivisionFilterProvider = StateProvider<String?>((ref) => null);
 

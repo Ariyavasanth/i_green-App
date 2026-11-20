@@ -233,7 +233,10 @@ class ProjectDashboardScreen extends ConsumerWidget {
 
   Widget _buildDivisionSelector(WidgetRef ref, String? selectedDivision) {
     final effectiveSelected = selectedDivision ?? 'All';
-    final options = ['All', ...ProjectDivisions.values];
+    final divisions =
+        ref.watch(projectDivisionsStreamProvider).valueOrNull ??
+            ProjectDivisions.values;
+    final options = ['All', ...divisions];
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

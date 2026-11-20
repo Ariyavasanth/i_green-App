@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../projects/domain/models/site_project.dart';
+import '../../../projects/providers/project_providers.dart';
 import '../../domain/models/project_incentive_record.dart';
 import '../../providers/project_incentive_providers.dart';
 import '../widgets/project_incentive_details_dialog.dart';
@@ -240,7 +241,10 @@ class _ProjectIncentiveEngineScreenState
 
   Widget _buildDivisionSelector(String? selectedDivision) {
     final effectiveSelected = selectedDivision ?? 'All';
-    final options = ['All', ...ProjectDivisions.values];
+    final divisions =
+        ref.watch(projectDivisionsStreamProvider).valueOrNull ??
+            ProjectDivisions.values;
+    final options = ['All', ...divisions];
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

@@ -379,7 +379,11 @@ class _AssignedProjectsScreenState
                   fontWeight: FontWeight.w600,
                   color: Color(0xFF414A51),
                 ),
-                items: ['All', ...ProjectDivisions.values]
+                items: [
+                  'All',
+                  ...(ref.watch(projectDivisionsStreamProvider).valueOrNull ??
+                      ProjectDivisions.values),
+                ]
                     .map((d) => DropdownMenuItem(value: d, child: Text(d)))
                     .toList(),
                 onChanged: (val) {
@@ -485,20 +489,6 @@ class _AssignedProjectsScreenState
                 width: 145,
                 child: Text(
                   'Manage Project',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ),
-              // 5. View
-              SizedBox(
-                width: 60,
-                child: Text(
-                  'View',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white,
@@ -702,22 +692,6 @@ class _AssignedProjectsScreenState
                             letterSpacing: 0.2,
                           ),
                         ),
-                      ),
-                    ),
-                  ),
-
-                  // 5. View action (Eye icon)
-                  SizedBox(
-                    width: 60,
-                    child: Center(
-                      child: IconButton(
-                        icon: const Icon(
-                          Icons.visibility_outlined,
-                          size: 20,
-                          color: Color(0xFF414A51),
-                        ),
-                        tooltip: 'View Project Details',
-                        onPressed: () => _openDetails(context, project),
                       ),
                     ),
                   ),

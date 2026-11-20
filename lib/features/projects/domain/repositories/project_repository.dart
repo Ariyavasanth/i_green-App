@@ -147,4 +147,17 @@ abstract class ProjectRepository {
     String? uploadedBy,
     String? uploadedByName,
   });
+
+  // ── Project Divisions Master Data ──
+  /// Stream of all project divisions (default predefined divisions + custom master divisions from database).
+  Stream<List<String>> watchDivisions();
+
+  /// Retrieves the list of all divisions.
+  Future<List<String>> getDivisions();
+
+  /// Adds a new division to master data. Throws an exception if duplicate or invalid.
+  Future<String> addDivision(String divisionName);
+
+  /// Removes a custom division from master data.
+  Future<void> deleteDivision(String divisionName);
 }

@@ -39,6 +39,9 @@ class FirebaseProjectRepository implements ProjectRepository {
   CollectionReference<Map<String, dynamic>> get _tenderTypesRef =>
       _firestore.collection('tender_types');
 
+  CollectionReference<Map<String, dynamic>> get _divisionsRef =>
+      _firestore.collection('project_divisions');
+
   CollectionReference<Map<String, dynamic>> _auditLogsRef(String projectId) =>
       _projectsRef.doc(projectId).collection('audit_logs');
 
@@ -1265,6 +1268,115 @@ class FirebaseProjectRepository implements ProjectRepository {
       await auditDoc.set(log.toJson());
     } catch (e, stack) {
       developer.log('Error uploading completion certificate: $e',
+          name: 'FirebaseProjectRepository', error: e, stackTrace: stack);
+      rethrow;
+    }
+  }
+
+  // ── Project Divisions Master Data ──
+  @override
+  Stream<List<String>> watchDivisions() {
+    return _divisionsRef.snapshots().map((snapshot) {
+      final customDivisions = snapshot.docs
+          .map((doc) => (doc.data()['name'] ?? doc.id).toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+
+      final set = <String>{};
+      final result = <String>[];
+
+      // Preserve default predefined divisions first
+      for (final d in ProjectDivisions.values) {
+        if (set.add(d.toLowerCase())) {
+          result.add(d);
+        }
+      }
+
+      // Append custom master divisions
+      for (final d in customDivisions) {
+        if (set.add(d.toLowerCase())) {
+          result.add(d);
+        }
+      }
+
+      return result;
+    });
+  }
+
+  @override
+  Future<List<String>> getDivisions() async {
+    try {
+      final snapshot = await _divisionsRef.get();
+      final customDivisions = snapshot.docs
+          .map((doc) => (doc.data()['name'] ?? doc.id).toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+
+      final set = <String>{};
+      final result = <String>[];
+
+      for (final d in ProjectDivisions.values) {
+        if (set.add(d.toLowerCase())) {
+          result.add(d);
+        }
+      }
+
+      for (final d in customDivisions) {
+        if (set.add(d.toLowerCase())) {
+          result.add(d);
+        }
+      }
+
+      return result;
+    } catch (e) {
+      developer.log('Error fetching divisions from Firestore: $e',
+          name: 'FirebaseProjectRepository');
+      return ProjectDivisions.values;
+    }
+  }
+
+  @override
+  Future<String> addDivision(String divisionName) async {
+    final cleanName = divisionName.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Division name cannot be empty');
+    }
+
+    final current = await getDivisions();
+    if (current.any((d) => d.toLowerCase() == cleanName.toLowerCase())) {
+      throw Exception('Division "$cleanName" already exists');
+    }
+
+    final docRef = _divisionsRef.doc();
+    await docRef.set({
+      'id': docRef.id,
+      'name': cleanName,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
+    return cleanName;
+  }
+
+  @override
+  Future<void> deleteDivision(String divisionName) async {
+    final cleanName = divisionName.trim();
+    if (cleanName.isEmpty) return;
+
+    // Default system divisions cannot be removed
+    if (ProjectDivisions.values.any((d) => d.toLowerCase() == cleanName.toLowerCase())) {
+      throw Exception('System default division "$cleanName" cannot be removed.');
+    }
+
+    try {
+      final snapshot = await _divisionsRef.get();
+      for (final doc in snapshot.docs) {
+        final name = (doc.data()['name'] ?? doc.id).toString().trim();
+        if (name.toLowerCase() == cleanName.toLowerCase()) {
+          await doc.reference.delete();
+        }
+      }
+    } catch (e, stack) {
+      developer.log('Error deleting division $divisionName: $e',
           name: 'FirebaseProjectRepository', error: e, stackTrace: stack);
       rethrow;
     }

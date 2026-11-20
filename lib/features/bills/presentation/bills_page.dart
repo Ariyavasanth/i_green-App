@@ -116,7 +116,11 @@ class _BillsPageState extends ConsumerState<BillsPage> {
                           fontWeight: FontWeight.w600,
                           color: Color(0xFF414A51),
                         ),
-                        items: ['All', ...ProjectDivisions.values]
+                        items: [
+                          'All',
+                          ...(ref.watch(projectDivisionsStreamProvider).valueOrNull ??
+                              ProjectDivisions.values),
+                        ]
                             .map((d) =>
                                 DropdownMenuItem(value: d, child: Text(d)))
                             .toList(),

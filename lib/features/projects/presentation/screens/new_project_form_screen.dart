@@ -17,6 +17,7 @@ import '../../domain/models/site_project.dart';
 import '../../domain/services/project_code_generator.dart';
 import '../../providers/project_providers.dart';
 import '../dialogs/add_client_dialog.dart';
+import '../dialogs/add_division_dialog.dart';
 import '../../../tenders/domain/models/tender.dart';
 import '../../../tenders/presentation/screens/tender_form_screen.dart';
 import '../../../tenders/presentation/screens/update_tender_result_dialog.dart';
@@ -1575,6 +1576,13 @@ class _NewProjectFormScreenState extends ConsumerState<NewProjectFormScreen>
   }
 
   Widget _buildDivisionField() {
+    final divisionsAsync = ref.watch(projectDivisionsStreamProvider);
+    final divisionsList = divisionsAsync.valueOrNull ?? ProjectDivisions.values;
+    final itemsList = List<String>.from(divisionsList);
+    if (_selectedDivision.isNotEmpty && !itemsList.contains(_selectedDivision)) {
+      itemsList.add(_selectedDivision);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1600,44 +1608,90 @@ class _NewProjectFormScreenState extends ConsumerState<NewProjectFormScreen>
           ),
         ),
         const SizedBox(height: 5),
-        DropdownButtonFormField<String>(
-          value: ProjectDivisions.values.contains(_selectedDivision)
-              ? _selectedDivision
-              : null,
-          hint: const Text(
-            'Select Division',
-            style: TextStyle(fontSize: 12, color: Color(0xFF98A2B3)),
-          ),
-          style: const TextStyle(
-            fontSize: 12,
-            color: Color(0xFF414A51),
-            fontWeight: FontWeight.w600,
-          ),
-          decoration: InputDecoration(
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide:
-                  const BorderSide(color: Color(0xFFD0D5DD), width: 0.8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                value: itemsList.contains(_selectedDivision)
+                    ? _selectedDivision
+                    : null,
+                hint: const Text(
+                  'Select Division',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF98A2B3)),
+                ),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF414A51),
+                  fontWeight: FontWeight.w600,
+                ),
+                decoration: InputDecoration(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    borderSide:
+                        const BorderSide(color: Color(0xFFD0D5DD), width: 0.8),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    borderSide:
+                        const BorderSide(color: Color(0xFFD0D5DD), width: 0.8),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    borderSide:
+                        const BorderSide(color: Color(0xFF9CC70A), width: 1.2),
+                  ),
+                ),
+                items: itemsList
+                    .map((div) => DropdownMenuItem(value: div, child: Text(div)))
+                    .toList(),
+                onChanged: (val) {
+                  setState(() => _selectedDivision = val ?? '');
+                },
+              ),
             ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide:
-                  const BorderSide(color: Color(0xFFD0D5DD), width: 0.8),
+            const SizedBox(width: 8),
+            Material(
+              color: Colors.transparent,
+              child: Tooltip(
+                message: 'Manage Divisions',
+                child: InkWell(
+                  onTap: () async {
+                    final result = await showDialog<String>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (ctx) => AddDivisionDialog(
+                        currentSelectedDivision: _selectedDivision,
+                      ),
+                    );
+                    if (result != null && mounted) {
+                      setState(() => _selectedDivision = result);
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    height: 38,
+                    width: 38,
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: const Color(0xFFD0D5DD),
+                        width: 0.8,
+                      ),
+                      borderRadius: BorderRadius.circular(6),
+                      color: const Color(0xFFF9FAF8),
+                    ),
+                    child: const Icon(
+                      Icons.add_rounded,
+                      size: 20,
+                      color: Color(0xFF414A51),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide:
-                  const BorderSide(color: Color(0xFF9CC70A), width: 1.2),
-            ),
-          ),
-          items: ProjectDivisions.values
-              .map((div) => DropdownMenuItem(value: div, child: Text(div)))
-              .toList(),
-          onChanged: (val) {
-            setState(() => _selectedDivision = val ?? '');
-          },
+          ],
         ),
       ],
     );
