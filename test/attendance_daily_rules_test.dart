@@ -406,6 +406,56 @@ void main() {
       expect(status, equals(AttendanceStatusInfo.weeklyOff));
     });
 
+    test('5b. Dynamic Weekly Off per employee (e.g. Oman Friday off)', () {
+      const omanEmp = Employee(
+        id: 102,
+        employeeId: 'EMP-0102',
+        firstName: 'Ajin',
+        lastName: 'Thavasimuthu',
+        emailAddress: 'ajin@example.com',
+        phoneNumber: '9876543211',
+        gender: 'Male',
+        dob: '01-01-1990',
+        organizationName: 'IGreen Oman',
+        department: 'Project',
+        designation: 'Business Development Manager',
+        employmentType: 'Full-Time',
+        joiningDate: '01-01-2025',
+        status: 'Active',
+        requiredWorkingHours: 9.0,
+        weeklyOffDay: 'Friday',
+      );
+
+      final friday = DateTime(2026, 11, 20); // Friday
+      final sunday = DateTime(2026, 11, 22); // Sunday
+
+      // Friday is Weekly Off for Oman employee
+      final fridayStatus = AttendanceStatusHelper.resolveStatus(
+        employee: omanEmp,
+        date: friday,
+        record: null,
+      );
+      expect(fridayStatus, equals(AttendanceStatusInfo.weeklyOff));
+
+      // Sunday is a regular working day (NOT weekly off) for Oman employee
+      final sundayStatus = AttendanceStatusHelper.resolveStatus(
+        employee: omanEmp,
+        date: sunday,
+        record: null,
+        referenceDate: DateTime(2026, 11, 22, 10, 0), // during the day today
+      );
+      expect(sundayStatus, isNot(equals(AttendanceStatusInfo.weeklyOff)));
+
+      // Lowercase "friday" also works dynamically
+      final omanEmpLower = omanEmp.copyWith(weeklyOffDay: 'friday');
+      final fridayLowerStatus = AttendanceStatusHelper.resolveStatus(
+        employee: omanEmpLower,
+        date: friday,
+        record: null,
+      );
+      expect(fridayLowerStatus, equals(AttendanceStatusInfo.weeklyOff));
+    });
+
     test('6. Holiday resolution', () {
       final holidayDate = DateTime(2026, 8, 15); // Independence Day
       final List<String> holidays = ['15-08-2026'];

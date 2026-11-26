@@ -489,14 +489,14 @@ class PayrollCalculationService {
       ledgers: ledgers,
       overrideEarnedIncentive: overrideInput?.incentive,
     );
-    final effectiveIncentive = incentiveMetrics.totalPayableIncentive;
+    final effectiveIncentive = overrideInput?.incentive ?? incentiveMetrics.totalPayableIncentive;
     final effectiveOthersEarning = overrideInput?.othersEarning ?? manualOthersEarning;
     final effectiveBonus = overrideInput?.bonus ?? manualBonus;
     final effectiveOt = overrideInput?.ot ?? manualOt;
 
     // Determine Carry Forward text if not manually provided
     String resolvedCarryForward = carryForward;
-    if (resolvedCarryForward == '-' || resolvedCarryForward.isEmpty) {
+    if (overrideInput?.incentive == null && (resolvedCarryForward == '-' || resolvedCarryForward.isEmpty)) {
       if (incentiveMetrics.currentDeferredIncentive > 0) {
         resolvedCarryForward = '₹${incentiveMetrics.currentDeferredIncentive.toStringAsFixed(2)} (Deferred)';
       }

@@ -588,7 +588,12 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
         _localMemoryCache['${employeeId}_$normDate'] ??
         _localMemoryCache['${employeeId}_$dmyDate'] ??
         _localMemoryCache['${employeeId}_${normDate.replaceAll('-', '')}'];
-    if (cachedById != null) return cachedById;
+    if (cachedById != null &&
+        (empCode.isEmpty ||
+            cachedById.employeeCode.trim().isEmpty ||
+            cachedById.employeeCode.trim().toUpperCase() == empCode)) {
+      return cachedById;
+    }
 
     final candidateDocIds = <String>[
       if (empCode.isNotEmpty) ...[
@@ -1926,17 +1931,17 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     );
 
     final actualNormDate = _normalizeDateKey(existingRecord.date.isNotEmpty ? existingRecord.date : date);
-    final actualDocId = '${employeeId}_${actualNormDate.replaceAll('-', '')}';
+    final resolvedCode = employeeCode.isNotEmpty
+        ? employeeCode
+        : existingRecord.employeeCode.trim().toUpperCase();
+    final actualDocId = resolvedCode.isNotEmpty
+        ? '${resolvedCode}_${actualNormDate.replaceAll('-', '')}'
+        : '${employeeId}_${actualNormDate.replaceAll('-', '')}';
 
     // 7. Update Firestore first, then local cache upon success
     try {
       await _recordsRef.doc(actualDocId).set(updatedRecord.toMap(), SetOptions(merge: true));
-      if (employeeCode.isNotEmpty) {
-        await _recordsRef
-            .doc('${employeeCode}_${actualNormDate.replaceAll('-', '')}')
-            .set(updatedRecord.toMap(), SetOptions(merge: true));
-      }
-      if (existingRecord.employeeCode.isNotEmpty && existingRecord.employeeCode != employeeCode) {
+      if (existingRecord.employeeCode.isNotEmpty && existingRecord.employeeCode != resolvedCode) {
         await _recordsRef
             .doc('${existingRecord.employeeCode}_${actualNormDate.replaceAll('-', '')}')
             .set(updatedRecord.toMap(), SetOptions(merge: true));
@@ -2558,7 +2563,13 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
 
     final dayName = DateFormat('EEEE').format(dt).toLowerCase();
     if (employee != null && employee.weeklyOffDay.trim().isNotEmpty) {
-      return employee.weeklyOffDay.trim().toLowerCase() == dayName;
+      final offDays = employee.weeklyOffDay
+          .toLowerCase()
+          .split(RegExp(r'[,/|]'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      return offDays.contains(dayName);
     }
     return dt.weekday == DateTime.sunday;
   }
@@ -2640,14 +2651,21 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     required double similarityScore,
   }) async {
     final normDate = _normalizeDateKey(date);
-    final docId = '${employeeId}_${normDate.replaceAll('-', '')}';
+    final preEmp = await _getEmployeeById(employeeId);
+    final preEmpCode = preEmp?.employeeId.trim().toUpperCase() ?? '';
+    final docId = preEmpCode.isNotEmpty
+        ? '${preEmpCode}_${normDate.replaceAll('-', '')}'
+        : '${employeeId}_${normDate.replaceAll('-', '')}';
     final docRef = _recordsRef.doc(docId);
 
     AttendanceRecord? record;
     try {
       final snap = await docRef.get();
       if (snap.exists && snap.data() != null) {
-        record = AttendanceRecord.fromMap(snap.data()!);
+        final docCode = _extractDocEmpCode(snap.data()!);
+        if (preEmpCode.isEmpty || docCode.isEmpty || docCode == preEmpCode) {
+          record = AttendanceRecord.fromMap(snap.data()!);
+        }
       }
     } catch (_) {}
 
@@ -2661,7 +2679,12 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     if (record == null) return;
 
     final actualNormDate = _normalizeDateKey(record.date.isNotEmpty ? record.date : date);
-    final actualDocId = '${employeeId}_${actualNormDate.replaceAll('-', '')}';
+    final targetCode = record.employeeCode.trim().isNotEmpty
+        ? record.employeeCode.trim().toUpperCase()
+        : preEmpCode;
+    final actualDocId = targetCode.isNotEmpty
+        ? '${targetCode}_${actualNormDate.replaceAll('-', '')}'
+        : '${employeeId}_${actualNormDate.replaceAll('-', '')}';
     final actualDocRef = _recordsRef.doc(actualDocId);
 
     // Update active session inside sessions list if present
@@ -2811,6 +2834,9 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     try {
       await actualDocRef.set(updatedRec.toMap(), SetOptions(merge: true));
 
+      final targetCode = record.employeeCode.trim().isNotEmpty
+          ? record.employeeCode.trim().toUpperCase()
+          : (employee?.employeeId.trim().toUpperCase() ?? '');
       final allSnap = await _recordsRef.get();
       for (final doc in allSnap.docs) {
         final data = doc.data();
@@ -2818,11 +2844,14 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
         final docEmpIdNum = docEmpIdRaw is int
             ? docEmpIdRaw
             : (int.tryParse(docEmpIdRaw?.toString() ?? '') ?? 0);
-        final docEmpCode = (data['employee_code'] ?? data['employee_id'] ?? '').toString().trim().toUpperCase();
-        final isEmpMatch = (employeeId != 0 && docEmpIdNum == employeeId) ||
-            data['employee_id']?.toString() == employeeId.toString() ||
-            (record.employeeCode.isNotEmpty && docEmpCode == record.employeeCode.toUpperCase()) ||
-            (employee?.employeeId.isNotEmpty == true && docEmpCode == employee!.employeeId.toUpperCase());
+        final docEmpCode = _extractDocEmpCode(data);
+        if (targetCode.isNotEmpty && docEmpCode.isNotEmpty && docEmpCode != targetCode) {
+          continue;
+        }
+        final isEmpMatch = (targetCode.isNotEmpty && docEmpCode == targetCode) ||
+            (employeeId != 0 &&
+                docEmpIdNum == employeeId &&
+                (docEmpCode.isEmpty || docEmpCode == targetCode));
 
         final docDate = (data['date'] ?? '').toString();
         final normDocDate = _normalizeDateKey(docDate);

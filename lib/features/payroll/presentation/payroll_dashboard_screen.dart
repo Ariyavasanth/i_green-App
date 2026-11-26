@@ -84,10 +84,14 @@ class _PayrollDashboardScreenState extends ConsumerState<PayrollDashboardScreen>
                       data: (records) => employeesAsync.when(
                         data: (employees) {
                           // Filter records based on search query and status filter
+                          final empMap = {for (var e in employees) e.id: e};
+                          final queryLower = _searchQuery.trim().toLowerCase();
                           var filtered = records.where((r) {
-                            final matchesSearch = _searchQuery.isEmpty ||
-                                r.employeeName.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-                                r.employeeId.toString().contains(_searchQuery);
+                            final empIdCode = empMap[r.employeeId]?.employeeId.toLowerCase() ?? '';
+                            final matchesSearch = queryLower.isEmpty ||
+                                r.employeeName.toLowerCase().contains(queryLower) ||
+                                empIdCode.contains(queryLower) ||
+                                r.employeeId.toString().contains(queryLower);
 
                             bool matchesStatus = true;
                             if (_statusFilter != 'All') {
@@ -411,7 +415,12 @@ class _PayrollDashboardScreenState extends ConsumerState<PayrollDashboardScreen>
               ),
               children: [
                 _buildTableCell(Text(record.employeeName, style: const TextStyle(fontWeight: FontWeight.w600))),
-                _buildTableCell(Text('EMP${record.employeeId}', style: const TextStyle(fontWeight: FontWeight.w500))),
+                _buildTableCell(Text(
+                  empMap[record.employeeId]?.employeeId.isNotEmpty == true
+                      ? empMap[record.employeeId]!.employeeId
+                      : '-',
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                )),
                 _buildTableCell(Text(empMap[record.employeeId]?.department ?? 'General')),
                 _buildTableCell(Text(
                   NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0).format(record.netSalary),
@@ -460,7 +469,9 @@ class _PayrollDashboardScreenState extends ConsumerState<PayrollDashboardScreen>
       itemCount: records.length,
       itemBuilder: (context, index) {
         final record = records[index];
-        final dept = empMap[record.employeeId]?.department ?? 'General';
+        final emp = empMap[record.employeeId];
+        final dept = emp?.department ?? 'General';
+        final empIdDisplay = emp?.employeeId.isNotEmpty == true ? emp!.employeeId : '-';
 
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
@@ -483,7 +494,7 @@ class _PayrollDashboardScreenState extends ConsumerState<PayrollDashboardScreen>
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'EMP${record.employeeId} • $dept',
+                      '$empIdDisplay • $dept',
                       style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
                     ),
                     const Divider(height: 20),

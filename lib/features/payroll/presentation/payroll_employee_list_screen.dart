@@ -1196,7 +1196,8 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
       final onDutyRepo = ref.read(onDutyRepositoryProvider);
 
       for (final emp in matchingEmployees) {
-        final empDisplayName = '${emp.firstName} ${emp.lastName} (EMP${emp.id})';
+        final empIdLabel = emp.employeeId.isNotEmpty ? emp.employeeId : '-';
+        final empDisplayName = '${emp.firstName} ${emp.lastName} ($empIdLabel)';
         progressNotifier.value = (completed: currentCompleted, employeeName: empDisplayName);
 
         // Check if existing record is protected (PAID or PROCESSED)
@@ -1256,7 +1257,7 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
             overrideEarnedIncentive: override?.incentive,
           );
 
-          if (incentiveMetrics.totalEarnedIncentive > 0) {
+          if (override?.incentive == null && incentiveMetrics.totalEarnedIncentive > 0) {
             await ref.read(incentiveRepositoryProvider).savePayoutLedger(
               IncentivePayoutLedger(
                 id: 'ledger_${emp.id}_${month.replaceAll(' ', '_')}',
@@ -1531,7 +1532,8 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
     try {
       for (final rec in eligibleRecords) {
         final emp = empMap[rec.employeeId];
-        final empDisplayName = emp != null ? '${emp.firstName} ${emp.lastName} (EMP${emp.id})' : 'EMP #${rec.employeeId}';
+        final empIdLabel = emp != null && emp.employeeId.isNotEmpty ? emp.employeeId : '-';
+        final empDisplayName = emp != null ? '${emp.firstName} ${emp.lastName} ($empIdLabel)' : '${rec.employeeId}';
 
         progressNotifier.value = (completed: currentCompleted, employeeName: empDisplayName);
 
@@ -1788,7 +1790,7 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
                             if (_searchQuery.isEmpty) return true;
                             final query = _searchQuery.toLowerCase();
                             final name = '${emp.firstName} ${emp.lastName}'.toLowerCase();
-                            final id = 'emp${emp.id}'.toLowerCase();
+                            final id = emp.employeeId.toLowerCase();
                             final desig = emp.designation.toLowerCase();
                             return name.contains(query) || id.contains(query) || desig.contains(query);
                           }).toList();
@@ -2736,7 +2738,7 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
                       ],
                     ),
                   ),
-                  _buildTableCell(Text('EMP${emp.id}', style: const TextStyle(fontWeight: FontWeight.w500))),
+                  _buildTableCell(Text(emp.employeeId.isNotEmpty ? emp.employeeId : '-', style: const TextStyle(fontWeight: FontWeight.w500))),
                   _buildTableCell(Text(emp.department)),
                   _buildTableCell(Text(emp.designation)),
                   _buildTableCell(_buildStatusBadge(payrollRecord.status)),
@@ -2871,7 +2873,7 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'EMP${emp.id} • ${emp.department} • ${emp.designation}',
+                      '${emp.employeeId.isNotEmpty ? emp.employeeId : '-'} • ${emp.department} • ${emp.designation}',
                       style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
                     ),
                     const SizedBox(height: 14),

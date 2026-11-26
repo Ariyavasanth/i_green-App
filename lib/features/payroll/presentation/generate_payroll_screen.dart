@@ -254,6 +254,8 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
     return null;
   }
 
+  bool _hasExcelIncentiveOverride = false;
+
   void _calculateIncentiveMetrics(
     Employee employee,
     List<IncentiveRequest> requests,
@@ -277,17 +279,21 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
     );
 
     _incentiveResult = result;
-    final effectiveIncentive = result.totalPayableIncentive;
+    _hasExcelIncentiveOverride = overrideIncentive != null;
+    final effectiveIncentive = overrideIncentive ?? result.totalPayableIncentive;
+    final effectiveCumulative = overrideIncentive ?? result.cumulativeTotal;
     final currentIncentiveVal = double.tryParse(_incentiveController.text) ?? -1.0;
     final currentCumVal = double.tryParse(_cumulativeIncentiveController.text) ?? -1.0;
 
-    if (currentIncentiveVal != effectiveIncentive || currentCumVal != result.cumulativeTotal) {
+    if (currentIncentiveVal != effectiveIncentive || currentCumVal != effectiveCumulative) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           setState(() {
             _incentiveController.text = effectiveIncentive.toStringAsFixed(2);
-            _cumulativeIncentiveController.text = result.cumulativeTotal.toStringAsFixed(2);
-            if (result.currentDeferredIncentive > 0) {
+            _cumulativeIncentiveController.text = effectiveCumulative.toStringAsFixed(2);
+            if (overrideIncentive != null) {
+              _carryForwardController.text = '-';
+            } else if (result.currentDeferredIncentive > 0) {
               _carryForwardController.text = '₹${result.currentDeferredIncentive.toStringAsFixed(2)} (Deferred)';
             } else if (_carryForwardController.text.isEmpty) {
               _carryForwardController.text = '-';
@@ -652,9 +658,13 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
     try {
       await ref.read(payrollRepositoryProvider).savePayrollRecord(record);
 
-      // Save / Update 3-Table Incentive Payout Ledger
+      // Save / Update 3-Table Incentive Payout Ledger (skip deferring if paid directly via Excel override)
+      final overridesMap = ref.read(payrollInputOverridesProvider);
+      final hasExcelIncentiveOverride = (overridesMap[employee.id.toString()] ??
+              overridesMap[employee.employeeId.trim().toLowerCase()])
+          ?.incentive != null;
       if (_incentiveResult != null) {
-        if (_incentiveResult!.totalEarnedIncentive > 0) {
+        if (!hasExcelIncentiveOverride && _incentiveResult!.totalEarnedIncentive > 0) {
           final ledger = IncentivePayoutLedger(
             id: 'ledger_${employee.id}_${month.replaceAll(' ', '_')}',
             employeeId: employee.id,
@@ -1005,7 +1015,7 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'EMP${employee.id} • ${employee.designation} • $selectedMonth',
+                    '${employee.employeeId.isNotEmpty ? employee.employeeId : '-'} • ${employee.designation} • $selectedMonth',
                     style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
                   ),
                   if (overrideInput != null) ...[
@@ -1148,7 +1158,9 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
 
   Widget _buildEarningsCard() {
     String? incentiveHelper;
-    if (_incentiveResult != null) {
+    if (_hasExcelIncentiveOverride) {
+      incentiveHelper = 'Excel override applied — full amount payable in this month';
+    } else if (_incentiveResult != null) {
       if (_incentiveResult!.releasedDeferredIncentive > 0) {
         incentiveHelper = 'Immediate (50%): ₹${_incentiveResult!.immediateIncentive.toStringAsFixed(2)} + Released: ₹${_incentiveResult!.releasedDeferredIncentive.toStringAsFixed(2)} = ₹${_incentiveResult!.totalPayableIncentive.toStringAsFixed(2)} payable (Total Earned: ₹${_incentiveResult!.totalEarnedIncentive.toStringAsFixed(2)})';
       } else if (_incentiveResult!.totalEarnedIncentive > 0) {
@@ -1157,7 +1169,7 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
     }
 
     String? carryForwardHelper;
-    if (_incentiveResult != null && _incentiveResult!.currentDeferredIncentive > 0) {
+    if (!_hasExcelIncentiveOverride && _incentiveResult != null && _incentiveResult!.currentDeferredIncentive > 0) {
       carryForwardHelper = 'Current cycle deferred: ₹${_incentiveResult!.currentDeferredIncentive.toStringAsFixed(2)} (Total pending balance: ₹${_incentiveResult!.totalPendingDeferredBalance.toStringAsFixed(2)})';
     }
 

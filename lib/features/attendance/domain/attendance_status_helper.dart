@@ -278,11 +278,17 @@ class AttendanceStatusHelper {
       }
     }
 
-    // 4. Check Weekly Off
+    // 4. Check Weekly Off (strictly dynamic per employee)
     bool isWeeklyOff = false;
     final dayName = DateFormat('EEEE').format(date).toLowerCase();
     if (employee.weeklyOffDay.trim().isNotEmpty) {
-      isWeeklyOff = employee.weeklyOffDay.trim().toLowerCase() == dayName;
+      final offDays = employee.weeklyOffDay
+          .toLowerCase()
+          .split(RegExp(r'[,/|]'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      isWeeklyOff = offDays.contains(dayName);
     } else {
       isWeeklyOff = date.weekday == DateTime.sunday;
     }

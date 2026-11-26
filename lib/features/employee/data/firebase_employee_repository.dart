@@ -607,9 +607,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     }
 
     if (isInMemory) {
-      final assignedId = resolveEmployeeIntegerId(
-        docId,
-        emp.id != 0 ? emp.id : null,
+      final assignedId = await _resolveUniqueSequenceId(
+        docId: docId,
+        requestedId: emp.id != 0 ? emp.id : null,
       );
       final saved = emp.copyWith(id: assignedId);
       _memoryEmployees.removeWhere(
@@ -620,20 +620,18 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       return saved;
     }
 
+    final assignedId = await _resolveUniqueSequenceId(
+      docId: docId,
+      requestedId: emp.id != 0 ? emp.id : null,
+    );
+    emp = emp.copyWith(id: assignedId);
+
     final data = _employeeToFirestore(emp);
     data['created_at'] = FieldValue.serverTimestamp();
 
     await _employeesRef.doc(docId).set(data, SetOptions(merge: true));
 
-    final assignedId = resolveEmployeeIntegerId(
-      docId,
-      emp.id != 0 ? emp.id : null,
-    );
-    await _employeesRef.doc(docId).set({
-      'id': assignedId,
-    }, SetOptions(merge: true));
-
-    final saved = emp.copyWith(id: assignedId);
+    final saved = emp;
     _memoryEmployees.removeWhere(
       (e) => e.employeeId == saved.employeeId || e.id == assignedId,
     );
@@ -2077,6 +2075,59 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     } catch (_) {
       return 'CAN-${DateTime.now().millisecondsSinceEpoch % 100000}';
     }
+  }
+
+  /// Returns a globally unique integer sequence ID (< 100000) across all organizations.
+  /// Prevents collisions like IGT-0001 and INGT-0001 both receiving id = 1.
+  Future<int> _resolveUniqueSequenceId({
+    required String docId,
+    int? requestedId,
+  }) async {
+    final usedIds = <int>{};
+    if (isInMemory) {
+      for (final e in _memoryEmployees) {
+        if (e.employeeId.trim().toUpperCase() == docId.trim().toUpperCase()) {
+          continue;
+        }
+        if (e.id > 0 && e.id < 100000) {
+          usedIds.add(e.id);
+        }
+      }
+    } else {
+      try {
+        final snap = await _employeesRef.get();
+        for (final doc in snap.docs) {
+          if (doc.id.trim().toUpperCase() == docId.trim().toUpperCase()) {
+            continue;
+          }
+          final rawId = doc.data()['id'];
+          final existingId = rawId is int
+              ? rawId
+              : (rawId is num ? rawId.toInt() : int.tryParse('$rawId') ?? 0);
+          if (existingId > 0 && existingId < 100000) {
+            usedIds.add(existingId);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (requestedId != null &&
+        requestedId > 0 &&
+        requestedId < 100000 &&
+        !usedIds.contains(requestedId)) {
+      return requestedId;
+    }
+
+    final derived = resolveEmployeeIntegerId(docId, requestedId);
+    if (derived > 0 && derived < 100000 && !usedIds.contains(derived)) {
+      return derived;
+    }
+
+    int maxId = 0;
+    for (final id in usedIds) {
+      if (id > maxId) maxId = id;
+    }
+    return maxId + 1;
   }
 
   /// Resolves the organization's dynamic employee ID prefix from Firestore (e.g. "IGT", "ABC").

@@ -1634,7 +1634,21 @@ class _EmployeeRegistrationPageState
       _esiNumberController.text = emp.esiNumber;
       _inTimeController.text = emp.inTime;
       _outTimeController.text = emp.outTime;
-      _weeklyOffDayController.text = emp.weeklyOffDay;
+      final rawWeeklyOff = emp.weeklyOffDay.trim();
+      const weeklyOffOptions = [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+      ];
+      final matchedWeeklyOff = weeklyOffOptions.firstWhere(
+        (d) => d.toLowerCase() == rawWeeklyOff.toLowerCase(),
+        orElse: () => rawWeeklyOff,
+      );
+      _weeklyOffDayController.text = matchedWeeklyOff;
       if (emp.workScheduleType.isNotEmpty) {
         _workScheduleType = emp.workScheduleType;
       } else if (emp.isDynamicEmployee) {
@@ -5094,10 +5108,42 @@ class _EmployeeRegistrationPageState
                     }
                   },
                 ),
-                _buildTextField(
+                _buildDropdown(
                   'Weekly Off Day',
-                  _weeklyOffDayController,
-                  placeholder: 'e.g. Sunday',
+                  (() {
+                    const days = [
+                      'Monday',
+                      'Tuesday',
+                      'Wednesday',
+                      'Thursday',
+                      'Friday',
+                      'Saturday',
+                      'Sunday',
+                    ];
+                    final currentVal = _weeklyOffDayController.text.trim();
+                    return days.firstWhere(
+                      (d) => d.toLowerCase() == currentVal.toLowerCase(),
+                      orElse: () => currentVal,
+                    );
+                  })(),
+                  const [
+                    'Monday',
+                    'Tuesday',
+                    'Wednesday',
+                    'Thursday',
+                    'Friday',
+                    'Saturday',
+                    'Sunday',
+                  ],
+                  (val) {
+                    if (val != null) {
+                      setState(() {
+                        _weeklyOffDayController.text = val;
+                      });
+                      _markTabUnsaved('Job & Admin Details');
+                    }
+                  },
+                  placeholder: 'Select Weekly Off Day',
                 ),
                 if (_workScheduleType == 'Fixed Schedule')
                   _buildTimePickerField(
