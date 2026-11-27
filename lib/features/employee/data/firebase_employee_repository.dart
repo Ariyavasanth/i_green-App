@@ -310,14 +310,28 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
           .snapshots()
           .asyncMap((snapshot) async {
             if (snapshot.docs.isNotEmpty) {
-              final doc = snapshot.docs.first;
-              return _employeeFromFirestore(doc.data(), doc.id);
+              // Prefer active org-prefixed employee doc (e.g. IGT-, INGT-) over stale EMP-/CAN- docs
+              final preferredDoc = snapshot.docs.where((d) {
+                final code = ((d.data()['employee_id'] ?? d.id) as String? ?? '')
+                    .trim()
+                    .toUpperCase();
+                return !code.startsWith('EMP-') &&
+                    !code.startsWith('CAN-') &&
+                    !code.startsWith('PENDING_');
+              }).firstOrNull ?? snapshot.docs.first;
+              return _employeeFromFirestore(preferredDoc.data(), preferredDoc.id);
             }
             // Fallback to check case-insensitive match from cached employees
             if (_cachedEmployees != null) {
-              final match = _cachedEmployees!
+              final emailMatches = _cachedEmployees!
                   .where((e) => e.emailAddress.toLowerCase() == lower)
-                  .firstOrNull;
+                  .toList();
+              final match = emailMatches.where((e) {
+                final code = e.employeeId.trim().toUpperCase();
+                return !code.startsWith('EMP-') &&
+                    !code.startsWith('CAN-') &&
+                    !code.startsWith('PENDING_');
+              }).firstOrNull ?? emailMatches.firstOrNull;
               if (match != null) return match;
             }
             return null;
@@ -1992,27 +2006,13 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       if (existing != null && existing.employeeId.isNotEmpty && !existing.employeeId.startsWith('CAN-')) {
         empId = existing.employeeId;
       } else {
-        String orgPrefix = 'EMP';
-        if (employeeData.organizationName.isNotEmpty) {
-          try {
-            final orgSnap = await _firestore
-                .collection('organizations')
-                .where('name', isEqualTo: employeeData.organizationName)
-                .limit(1)
-                .get();
-            if (orgSnap.docs.isNotEmpty) {
-              final p = (orgSnap.docs.first.data()['employee_prefix'] ??
-                      orgSnap.docs.first.data()['employeePrefix'])
-                  ?.toString()
-                  .trim();
-              if (p != null && p.isNotEmpty) orgPrefix = p;
-            }
-          } catch (_) {}
-        }
+        final orgPrefix = await _resolveOrgPrefix(employeeData.organizationName);
         empId = await _generateNextEmployeeId(prefix: orgPrefix);
       }
     } else {
-      final prefixPart = empId.contains('-') ? empId.split('-').first.toUpperCase() : 'EMP';
+      final prefixPart = empId.contains('-')
+          ? empId.split('-').first.toUpperCase()
+          : await _resolveOrgPrefix(employeeData.organizationName);
       empId = '$prefixPart-${numVal.toString().padLeft(4, '0')}';
     }
 
