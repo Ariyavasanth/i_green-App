@@ -378,8 +378,6 @@ class _EmployeeOnDutyCardState extends ConsumerState<EmployeeOnDutyCard> {
     ];
     String selectedReason = reasons.first;
     final otherController = TextEditingController();
-    String? proofPhoto;
-    bool weatherSafeException = false;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -387,10 +385,6 @@ class _EmployeeOnDutyCardState extends ConsumerState<EmployeeOnDutyCard> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
-            final isRain = selectedReason.contains('Heavy Rain');
-            final canConfirm = (proofPhoto != null && proofPhoto!.isNotEmpty) ||
-                (isRain && weatherSafeException);
-
             return AlertDialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               title: const Row(
@@ -443,67 +437,6 @@ class _EmployeeOnDutyCardState extends ConsumerState<EmployeeOnDutyCard> {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Mandatory Image Proof:',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                    ),
-                    const SizedBox(height: 6),
-                    if (proofPhoto != null && proofPhoto!.isNotEmpty) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          height: 120,
-                          width: double.infinity,
-                          child: _buildThumbnailImage(proofPhoto!),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          onPressed: () async {
-                            final retake = await _captureLivePhoto(title: 'Cancellation Proof');
-                            if (retake != null) {
-                              setDialogState(() => proofPhoto = retake);
-                            }
-                          },
-                          icon: const Icon(Icons.refresh, size: 14),
-                          label: const Text('Retake Photo', style: TextStyle(fontSize: 12)),
-                        ),
-                      ),
-                    ] else ...[
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(double.infinity, 42),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          side: const BorderSide(color: Color(0xFFDC2626)),
-                        ),
-                        onPressed: () async {
-                          final photo = await _captureLivePhoto(title: 'Cancellation Proof');
-                          if (photo != null) {
-                            setDialogState(() => proofPhoto = photo);
-                          }
-                        },
-                        icon: const Icon(Icons.camera_alt, color: Color(0xFFDC2626), size: 18),
-                        label: const Text('Capture Live Proof Photo', style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                    if (isRain) ...[
-                      const SizedBox(height: 8),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: const Text(
-                          'Outdoor camera unsafe due to storm (Verified by GPS)',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFB45309)),
-                        ),
-                        value: weatherSafeException,
-                        onChanged: (val) {
-                          setDialogState(() => weatherSafeException = val == true);
-                        },
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -513,11 +446,10 @@ class _EmployeeOnDutyCardState extends ConsumerState<EmployeeOnDutyCard> {
                   child: const Text('Keep Active'),
                 ),
                 ElevatedButton(
-                  onPressed: canConfirm ? () => Navigator.pop(ctx, true) : null,
+                  onPressed: () => Navigator.pop(ctx, true),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFDC2626),
                     foregroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.grey.shade300,
                   ),
                   child: const Text('Confirm Cancellation', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
@@ -532,28 +464,16 @@ class _EmployeeOnDutyCardState extends ConsumerState<EmployeeOnDutyCard> {
 
     final effectiveReason = selectedReason == 'Other' && otherController.text.trim().isNotEmpty
         ? otherController.text.trim()
-        : (weatherSafeException ? '$selectedReason [Storm Safety Exception]' : selectedReason);
+        : selectedReason;
 
     setState(() => _isActionLoading = true);
     try {
       final position = await _getGpsPosition();
-      final storageService = ref.read(onDutyStorageServiceProvider);
-      String photoUrl = '';
-      if (proofPhoto != null && proofPhoto!.isNotEmpty) {
-        photoUrl = await storageService.uploadOdProof(
-          assignmentId: _assignment.id,
-          action: 'cancel',
-          photoData: proofPhoto!,
-        );
-      } else if (weatherSafeException) {
-        photoUrl = 'WEATHER_STORM_SAFETY_VERIFIED';
-      }
-
       final repo = ref.read(onDutyRepositoryProvider);
       await repo.cancelAssignment(
         id: _assignment.id,
         reason: effectiveReason,
-        photoUrl: photoUrl,
+        photoUrl: '',
         latitude: position?.latitude,
         longitude: position?.longitude,
       );
