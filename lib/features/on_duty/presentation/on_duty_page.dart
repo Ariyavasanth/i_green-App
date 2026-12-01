@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../asset_management/presentation/widgets/custom_date_range_picker_dialog.dart';
 import '../../employee/domain/employee.dart';
 import '../../employee/providers/employee_providers.dart';
 import '../domain/on_duty_assignment.dart';
@@ -23,7 +24,7 @@ class OnDutyPage extends ConsumerStatefulWidget {
 class _OnDutyPageState extends ConsumerState<OnDutyPage> {
   String _selectedStatus = 'All';
   String _searchQuery = '';
-  DateTime? _selectedDate;
+  DateTimeRange? _selectedDateRange;
   final TextEditingController _searchController = TextEditingController();
 
   static const _statusFilters = ['All', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'];
@@ -32,6 +33,38 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  DateTime? _parseAssignmentDate(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final parts = trimmed.replaceAll('/', '-').split('-');
+    if (parts.length == 3) {
+      if (parts[0].length == 4) {
+        final y = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        final d = int.tryParse(parts[2]);
+        if (y != null && m != null && d != null) return DateTime(y, m, d);
+      } else if (parts[2].length == 4) {
+        final d = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        final y = int.tryParse(parts[2]);
+        if (y != null && m != null && d != null) return DateTime(y, m, d);
+      }
+    }
+    return DateTime.tryParse(trimmed);
+  }
+
+  String _formatSelectedDateRangeLabel() {
+    final range = _selectedDateRange;
+    if (range == null) return 'All Dates';
+    final sameDay = range.start.year == range.end.year &&
+        range.start.month == range.end.month &&
+        range.start.day == range.end.day;
+    if (sameDay) {
+      return DateFormat('dd MMM yyyy').format(range.start);
+    }
+    return '${DateFormat('dd MMM').format(range.start)} - ${DateFormat('dd MMM yyyy').format(range.end)}';
   }
 
   Future<void> _openMap(double latitude, double longitude) async {
@@ -138,7 +171,13 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
       )),
     );
 
-    final dateStr = _selectedDate != null ? DateFormat('dd-MM-yyyy').format(_selectedDate!) : null;
+    final isSingleDay = _selectedDateRange != null &&
+        _selectedDateRange!.start.year == _selectedDateRange!.end.year &&
+        _selectedDateRange!.start.month == _selectedDateRange!.end.month &&
+        _selectedDateRange!.start.day == _selectedDateRange!.end.day;
+    final dateStr = isSingleDay
+        ? DateFormat('dd-MM-yyyy').format(_selectedDateRange!.start)
+        : null;
     final assignmentsAsync = ref.watch(
       allOnDutyAssignmentsProvider((
         date: dateStr,
@@ -214,6 +253,23 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
                   final rawList = assignments ?? [];
                   final list = rawList.where((item) => _isMyAssignment(item, currentEmp)).toList();
                   final filtered = list.where((item) {
+                    if (_selectedDateRange != null) {
+                      final parsed = _parseAssignmentDate(item.date);
+                      if (parsed == null) return false;
+                      final start = DateTime(
+                        _selectedDateRange!.start.year,
+                        _selectedDateRange!.start.month,
+                        _selectedDateRange!.start.day,
+                      );
+                      final end = DateTime(
+                        _selectedDateRange!.end.year,
+                        _selectedDateRange!.end.month,
+                        _selectedDateRange!.end.day,
+                      );
+                      if (parsed.isBefore(start) || parsed.isAfter(end)) {
+                        return false;
+                      }
+                    }
                     if (_searchQuery.trim().isEmpty) return true;
                     final q = _searchQuery.toLowerCase();
                     return item.purpose.toLowerCase().contains(q) ||
@@ -372,23 +428,23 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
               const SizedBox(width: 10),
               InkWell(
                 onTap: () async {
-                  final picked = await showDatePicker(
+                  final picked = await showDialog<DateTimeRange>(
                     context: context,
-                    initialDate: _selectedDate ?? DateTime.now(),
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(2035),
+                    builder: (_) => CustomDateRangePickerDialog(
+                      initialDateRange: _selectedDateRange,
+                    ),
                   );
                   if (picked != null) {
-                    setState(() => _selectedDate = picked);
+                    setState(() => _selectedDateRange = picked);
                   }
                 },
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: _selectedDate != null ? const Color(0xFF9CC70A).withValues(alpha: 0.15) : const Color(0xFFF8FAFC),
+                    color: _selectedDateRange != null ? const Color(0xFF9CC70A).withValues(alpha: 0.15) : const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: _selectedDate != null ? const Color(0xFF9CC70A) : Colors.grey.shade300,
+                      color: _selectedDateRange != null ? const Color(0xFF9CC70A) : Colors.grey.shade300,
                     ),
                   ),
                   child: Row(
@@ -397,21 +453,21 @@ class _OnDutyPageState extends ConsumerState<OnDutyPage> {
                       Icon(
                         Icons.calendar_today_outlined,
                         size: 16,
-                        color: _selectedDate != null ? const Color(0xFF414A51) : Colors.grey.shade600,
+                        color: _selectedDateRange != null ? const Color(0xFF414A51) : Colors.grey.shade600,
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        _selectedDate != null ? DateFormat('dd MMM yyyy').format(_selectedDate!) : 'All Dates',
+                        _formatSelectedDateRangeLabel(),
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: _selectedDate != null ? const Color(0xFF414A51) : Colors.grey.shade700,
+                          color: _selectedDateRange != null ? const Color(0xFF414A51) : Colors.grey.shade700,
                         ),
                       ),
-                      if (_selectedDate != null) ...[
+                      if (_selectedDateRange != null) ...[
                         const SizedBox(width: 6),
                         GestureDetector(
-                          onTap: () => setState(() => _selectedDate = null),
+                          onTap: () => setState(() => _selectedDateRange = null),
                           child: const Icon(Icons.close, size: 14, color: Colors.grey),
                         ),
                       ],

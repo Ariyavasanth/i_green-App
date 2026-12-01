@@ -20,7 +20,6 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
   final _formKey = GlobalKey<FormState>();
 
   late final TextEditingController _siteNameController;
-  late final TextEditingController _purposeController;
   late final TextEditingController _notesController;
 
   SelectedDestination? _destination;
@@ -33,7 +32,6 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
     super.initState();
     final existing = widget.existingSite;
     _siteNameController = TextEditingController(text: existing?.siteName ?? '');
-    _purposeController = TextEditingController(text: existing?.purpose ?? '');
     _notesController = TextEditingController(text: existing?.notes ?? '');
 
     if (existing != null) {
@@ -53,7 +51,6 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
   @override
   void dispose() {
     _siteNameController.dispose();
-    _purposeController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -95,7 +92,7 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
     final site = OnDutySite(
       siteId: widget.existingSite?.siteId ?? DateTime.now().millisecondsSinceEpoch.toString(),
       siteName: siteName,
-      purpose: _purposeController.text.trim(),
+      purpose: widget.existingSite?.purpose ?? '',
       destination: _destination!.name.isNotEmpty ? _destination!.name : siteName,
       destinationAddress: _destination!.address,
       latitude: _destination!.latitude,
@@ -174,27 +171,6 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter site name' : null,
-                ),
-                const SizedBox(height: 14),
-
-                // Site Purpose
-                Text(
-                  'Site Purpose *',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: Colors.grey.shade800,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _purposeController,
-                  decoration: InputDecoration(
-                    hintText: 'e.g. Customer meeting / Site inspection',
-                    prefixIcon: const Icon(Icons.assignment_outlined, size: 20),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                  ),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter purpose for this site' : null,
                 ),
                 const SizedBox(height: 14),
 
