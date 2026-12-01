@@ -32,6 +32,8 @@ import '../providers/attendance_providers.dart';
 import '../../attendance_management/providers/attendance_management_providers.dart';
 import '../services/attendance_location_service.dart';
 import '../../employee/providers/employee_providers.dart';
+import '../../time_clocking/presentation/employee_clocking_widget.dart';
+import '../../time_clocking/providers/clocking_providers.dart';
 import '../providers/attendance_correction_providers.dart';
 import 'widgets/request_accidental_checkout_dialog.dart';
 import 'widgets/geofence_exit_warning_dialog.dart';
@@ -490,6 +492,8 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
     ref.invalidate(attendanceAttemptsProvider);
     ref.invalidate(attendanceManagementStatsProvider);
     ref.invalidate(attendanceManagementRecordsProvider);
+    ref.invalidate(activeClockEntryProvider);
+    ref.invalidate(clockEntriesProvider);
     await Future.delayed(const Duration(milliseconds: 300));
     if (mounted) setState(() {});
   }
@@ -546,6 +550,14 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                   ],
                 );
               },
+            ),
+            const SizedBox(height: 24),
+
+            // Time Clocking (Start / Stop & Today's Activities)
+            EmployeeClockingWidget(
+              employeeId: currentEmp.employeeId.isNotEmpty
+                  ? currentEmp.employeeId
+                  : currentEmp.id.toString(),
             ),
             const SizedBox(height: 24),
 
