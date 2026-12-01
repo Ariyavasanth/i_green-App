@@ -1247,6 +1247,9 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
       onOpenSiteVisitDetails: (visit) {
         _openSiteVisitDetailsDialog(visit);
       },
+      onOpenDaySiteTimeline: (empName, dateStr, dayVisits, dayOD) {
+        _openDaySiteTimelineDialog(empName, dateStr, dayVisits, dayOD);
+      },
       onOpenOfficeDetails: (emp, date, record, statusInfo) {
         showDialog(
           context: context,

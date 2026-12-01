@@ -9,6 +9,7 @@ import '../../../leave/domain/leave_request.dart';
 import '../../../on_duty/domain/on_duty_assignment.dart';
 import '../../../permission/domain/permission_request.dart';
 import '../../../site_visit_attendance/domain/site_visit_record.dart';
+import 'attendance_matrix_view.dart';
 
 class AllEmployeesAttendanceView extends StatefulWidget {
   const AllEmployeesAttendanceView({
@@ -25,6 +26,7 @@ class AllEmployeesAttendanceView extends StatefulWidget {
     this.isMobile = false,
     this.onOpenAttendanceCorrection,
     this.onOpenSiteVisitDetails,
+    this.onOpenDaySiteTimeline,
     this.onOpenOfficeDetails,
     this.onAddOfficeEntry,
     this.onAddSiteEntry,
@@ -52,6 +54,13 @@ class AllEmployeesAttendanceView extends StatefulWidget {
   final void Function(SiteVisitRecord visit)? onOpenSiteVisitDetails;
 
   final void Function(
+    String employeeName,
+    String dateStr,
+    List<SiteVisitRecord> dayVisits,
+    List<OnDutyAssignment> dayOD,
+  )? onOpenDaySiteTimeline;
+
+  final void Function(
     Employee employee,
     DateTime date,
     AttendanceRecord? record,
@@ -77,7 +86,7 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
   String _selectedDepartment = 'All Departments';
   String _selectedScheduleType = 'All Schedules';
   String _selectedStatusFilter = 'All';
-  bool _isTableView = false;
+  bool _isMatrixView = true;
 
   int _currentPage = 1;
   int _rowsPerPage = 10;
@@ -488,6 +497,95 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
       }
     }
     return depts.toList()..sort();
+  }
+
+  void _openMonthYearPicker() {
+    int tempYear = widget.focusedMonth.year;
+    int tempMonth = widget.focusedMonth.month;
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.chevron_left),
+                onPressed: () => setDialogState(() => tempYear--),
+              ),
+              Text(
+                '$tempYear',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              ),
+              IconButton(
+                icon: const Icon(Icons.chevron_right),
+                onPressed: () => setDialogState(() => tempYear++),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 280,
+            child: GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: 12,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 2.1,
+              ),
+              itemBuilder: (ctx, idx) {
+                final m = idx + 1;
+                final isSelected = m == tempMonth && tempYear == widget.focusedMonth.year;
+                return InkWell(
+                  onTap: () {
+                    final newMonth = DateTime(tempYear, m, 1);
+                    setState(() {
+                      _selectedDate = newMonth;
+                      _currentPage = 1;
+                    });
+                    widget.onMonthChanged?.call(newMonth);
+                    Navigator.of(ctx).pop();
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: isSelected ? AllEmployeesAttendanceView.primaryGreen : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected ? AllEmployeesAttendanceView.primaryGreen : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: Text(
+                      months[idx],
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: isSelected ? Colors.white : const Color(0xFF334155),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _openDatePicker() async {
@@ -1159,8 +1257,31 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
 
         if (filteredEmployees.isEmpty)
           _buildEmptyState()
-        else if (_isTableView)
-          _buildTableView(paginatedEmployees)
+        else if (_isMatrixView)
+          AttendanceMatrixView(
+            focusedMonth: widget.focusedMonth,
+            employees: paginatedEmployees,
+            records: widget.staticRecords,
+            siteVisits: widget.siteVisits,
+            leaves: widget.leaves,
+            onDutyAssignments: widget.onDutyAssignments,
+            holidays: widget.holidays,
+            permissions: widget.permissions,
+            onCellTap: (emp, date, record, statusInfo) {
+              widget.onOpenOfficeDetails?.call(emp, date, record, statusInfo);
+            },
+            onSiteCellTap: (emp, date, dayVisits, dayOD) {
+              final dateStr = DateFormat('dd-MM-yyyy').format(date);
+              final empName = emp.fullName.trim().isNotEmpty
+                  ? emp.fullName.trim()
+                  : (emp.name.trim().isNotEmpty ? emp.name.trim() : 'Employee #${emp.id}');
+              if (widget.onOpenDaySiteTimeline != null) {
+                widget.onOpenDaySiteTimeline!(empName, dateStr, dayVisits, dayOD);
+              } else if (dayVisits.isNotEmpty) {
+                widget.onOpenSiteVisitDetails?.call(dayVisits.first);
+              }
+            },
+          )
         else
           _buildCardView(paginatedEmployees),
 
@@ -1348,120 +1469,195 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
             spacing: 8,
             runSpacing: 8,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.chevron_left, size: 20),
-                    tooltip: 'Previous Day',
-                    onPressed: () {
-                      setState(() {
-                        _selectedDate = _selectedDate.subtract(const Duration(days: 1));
-                        _currentPage = 1;
-                        if (_selectedDate.month != widget.focusedMonth.month ||
-                            _selectedDate.year != widget.focusedMonth.year) {
-                          widget.onMonthChanged?.call(DateTime(_selectedDate.year, _selectedDate.month, 1));
-                        }
-                      });
-                    },
-                  ),
-                  InkWell(
-                    onTap: _openDatePicker,
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.02),
-                            blurRadius: 4,
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.calendar_today_outlined, size: 15, color: AllEmployeesAttendanceView.darkSlate),
-                          const SizedBox(width: 8),
-                          Text(
-                            DateFormat('EEE, dd MMM yyyy').format(_selectedDate),
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                          ),
-                          if (isToday) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: AllEmployeesAttendanceView.primaryGreen.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: const Text(
-                                'Today',
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AllEmployeesAttendanceView.darkSlate),
-                              ),
+              if (_isMatrixView)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left, size: 20),
+                      tooltip: 'Previous Month',
+                      onPressed: () {
+                        final prev = DateTime(widget.focusedMonth.year, widget.focusedMonth.month - 1, 1);
+                        setState(() {
+                          _selectedDate = prev;
+                          _currentPage = 1;
+                        });
+                        widget.onMonthChanged?.call(prev);
+                      },
+                    ),
+                    InkWell(
+                      onTap: _openMonthYearPicker,
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.02),
+                              blurRadius: 4,
                             ),
                           ],
-                          const SizedBox(width: 6),
-                          const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
-                        ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.calendar_month_outlined, size: 15, color: AllEmployeesAttendanceView.darkSlate),
+                            const SizedBox(width: 8),
+                            Text(
+                              DateFormat('MMMM yyyy').format(widget.focusedMonth),
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.chevron_right, size: 20),
-                    tooltip: 'Next Day',
-                    onPressed: () {
-                      setState(() {
-                        _selectedDate = _selectedDate.add(const Duration(days: 1));
-                        _currentPage = 1;
-                        if (_selectedDate.month != widget.focusedMonth.month ||
-                            _selectedDate.year != widget.focusedMonth.year) {
-                          widget.onMonthChanged?.call(DateTime(_selectedDate.year, _selectedDate.month, 1));
-                        }
-                      });
-                    },
-                  ),
-                  if (!isToday)
-                    TextButton(
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right, size: 20),
+                      tooltip: 'Next Month',
+                      onPressed: () {
+                        final next = DateTime(widget.focusedMonth.year, widget.focusedMonth.month + 1, 1);
+                        setState(() {
+                          _selectedDate = next;
+                          _currentPage = 1;
+                        });
+                        widget.onMonthChanged?.call(next);
+                      },
+                    ),
+                    if (widget.focusedMonth.year != now.year || widget.focusedMonth.month != now.month)
+                      TextButton(
+                        onPressed: () {
+                          final currentMonth = DateTime(now.year, now.month, 1);
+                          setState(() {
+                            _selectedDate = DateTime(now.year, now.month, now.day);
+                            _currentPage = 1;
+                          });
+                          widget.onMonthChanged?.call(currentMonth);
+                        },
+                        child: const Text('Current Month', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AllEmployeesAttendanceView.darkSlate)),
+                      ),
+                  ],
+                )
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left, size: 20),
+                      tooltip: 'Previous Day',
                       onPressed: () {
                         setState(() {
-                          _selectedDate = DateTime(now.year, now.month, now.day);
+                          _selectedDate = _selectedDate.subtract(const Duration(days: 1));
                           _currentPage = 1;
-                          if (now.month != widget.focusedMonth.month || now.year != widget.focusedMonth.year) {
-                            widget.onMonthChanged?.call(DateTime(now.year, now.month, 1));
+                          if (_selectedDate.month != widget.focusedMonth.month ||
+                              _selectedDate.year != widget.focusedMonth.year) {
+                            widget.onMonthChanged?.call(DateTime(_selectedDate.year, _selectedDate.month, 1));
                           }
                         });
                       },
-                      child: const Text('Go to Today', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AllEmployeesAttendanceView.darkSlate)),
                     ),
-                ],
-              ),
-
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.event_note, size: 14, color: Color(0xFF64748B)),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Month: ${DateFormat('MMMM yyyy').format(widget.focusedMonth)}',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                    InkWell(
+                      onTap: _openDatePicker,
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.02),
+                              blurRadius: 4,
+                            ),
+                          ],
                         ),
-                      ],
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.calendar_today_outlined, size: 15, color: AllEmployeesAttendanceView.darkSlate),
+                            const SizedBox(width: 8),
+                            Text(
+                              DateFormat('EEE, dd MMM yyyy').format(_selectedDate),
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                            ),
+                            if (isToday) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AllEmployeesAttendanceView.primaryGreen.withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Text(
+                                  'Today',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AllEmployeesAttendanceView.darkSlate),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 6),
+                            const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right, size: 20),
+                      tooltip: 'Next Day',
+                      onPressed: () {
+                        setState(() {
+                          _selectedDate = _selectedDate.add(const Duration(days: 1));
+                          _currentPage = 1;
+                          if (_selectedDate.month != widget.focusedMonth.month ||
+                              _selectedDate.year != widget.focusedMonth.year) {
+                            widget.onMonthChanged?.call(DateTime(_selectedDate.year, _selectedDate.month, 1));
+                          }
+                        });
+                      },
+                    ),
+                    if (!isToday)
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _selectedDate = DateTime(now.year, now.month, now.day);
+                            _currentPage = 1;
+                            if (now.month != widget.focusedMonth.month || now.year != widget.focusedMonth.year) {
+                              widget.onMonthChanged?.call(DateTime(now.year, now.month, 1));
+                            }
+                          });
+                        },
+                        child: const Text('Go to Today', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AllEmployeesAttendanceView.darkSlate)),
+                      ),
+                  ],
+                ),
+
+              if (!_isMatrixView)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.event_note, size: 14, color: Color(0xFF64748B)),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Month: ${DateFormat('MMMM yyyy').format(widget.focusedMonth)}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1620,7 +1816,7 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
         ),
 
         InkWell(
-          onTap: () => setState(() => _isTableView = !_isTableView),
+          onTap: () => setState(() => _isMatrixView = !_isMatrixView),
           borderRadius: BorderRadius.circular(8),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -1631,10 +1827,10 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
             ),
             child: Row(
               children: [
-                Icon(_isTableView ? Icons.grid_view_rounded : Icons.table_chart_outlined, size: 15, color: const Color(0xFF475569)),
+                Icon(_isMatrixView ? Icons.view_agenda_outlined : Icons.grid_on_rounded, size: 15, color: const Color(0xFF475569)),
                 const SizedBox(width: 5),
                 Text(
-                  _isTableView ? 'View Cards' : 'View Table',
+                  _isMatrixView ? 'View Cards' : 'View Matrix',
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
                 ),
               ],

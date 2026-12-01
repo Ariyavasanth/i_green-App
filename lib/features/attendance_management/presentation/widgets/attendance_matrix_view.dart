@@ -9,6 +9,7 @@ import '../../../employee/domain/employee.dart';
 import '../../../leave/domain/leave_request.dart';
 import '../../../on_duty/domain/on_duty_assignment.dart';
 import '../../../permission/domain/permission_request.dart';
+import '../../../site_visit_attendance/domain/site_visit_record.dart';
 
 class AttendanceMatrixView extends StatefulWidget {
   const AttendanceMatrixView({
@@ -16,16 +17,19 @@ class AttendanceMatrixView extends StatefulWidget {
     required this.focusedMonth,
     required this.employees,
     required this.records,
+    this.siteVisits,
     this.leaves,
     this.onDutyAssignments,
     this.holidays,
     this.permissions,
     required this.onCellTap,
+    this.onSiteCellTap,
   });
 
   final DateTime focusedMonth;
   final List<Employee> employees;
   final List<AttendanceRecord> records;
+  final List<SiteVisitRecord>? siteVisits;
   final List<LeaveRequest>? leaves;
   final List<OnDutyAssignment>? onDutyAssignments;
   final List<String>? holidays;
@@ -36,6 +40,12 @@ class AttendanceMatrixView extends StatefulWidget {
     AttendanceRecord? record,
     AttendanceStatusInfo? statusInfo,
   ) onCellTap;
+  final void Function(
+    Employee employee,
+    DateTime date,
+    List<SiteVisitRecord> dayVisits,
+    List<OnDutyAssignment> dayOD,
+  )? onSiteCellTap;
 
   @override
   State<AttendanceMatrixView> createState() => _AttendanceMatrixViewState();
@@ -80,6 +90,34 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
       }
       if (r.employeeName.isNotEmpty) {
         recordMap['${r.employeeName.trim().toLowerCase()}_$dateKey'] = r;
+      }
+    }
+
+    final siteVisitMap = <String, List<SiteVisitRecord>>{};
+    for (final v in widget.siteVisits ?? const <SiteVisitRecord>[]) {
+      final dt = _parseKey(v.visitDate);
+      final dateKey = dt != null
+          ? '${dt.day.toString().padLeft(2, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.year}'
+          : v.visitDate;
+      if (v.employeeId != 0) {
+        siteVisitMap.putIfAbsent('${v.employeeId}_$dateKey', () => []).add(v);
+      }
+      if (v.employeeName.trim().isNotEmpty) {
+        siteVisitMap.putIfAbsent('${v.employeeName.trim().toLowerCase()}_$dateKey', () => []).add(v);
+      }
+    }
+
+    final odMap = <String, List<OnDutyAssignment>>{};
+    for (final od in widget.onDutyAssignments ?? const <OnDutyAssignment>[]) {
+      final dt = _parseKey(od.date);
+      final dateKey = dt != null
+          ? '${dt.day.toString().padLeft(2, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.year}'
+          : od.date;
+      if (od.employeeId != 0) {
+        odMap.putIfAbsent('${od.employeeId}_$dateKey', () => []).add(od);
+      }
+      if (od.employeeName.trim().isNotEmpty) {
+        odMap.putIfAbsent('${od.employeeName.trim().toLowerCase()}_$dateKey', () => []).add(od);
       }
     }
 
@@ -279,7 +317,7 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
                                   SizedBox(
                                     width: dayColWidth,
                                     child: Center(
-                                      child: _buildDayCell(emp, day, month, year, recordMap),
+                                      child: _buildDayCell(emp, day, month, year, recordMap, siteVisitMap, odMap),
                                     ),
                                   ),
                               ],
@@ -368,6 +406,8 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
     int month,
     int year,
     Map<String, AttendanceRecord> recordMap,
+    Map<String, List<SiteVisitRecord>> siteVisitMap,
+    Map<String, List<OnDutyAssignment>> odMap,
   ) {
     final date = DateTime(year, month, day);
     final dateStr = '${day.toString().padLeft(2, '0')}-${month.toString().padLeft(2, '0')}-$year';
@@ -449,10 +489,82 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
                     ? '${emp.fullName}\nDate: $dateStr\nStatus: Absent\nTotal Hours: 0hr\nReq Hours: ${reqHours.toStringAsFixed(1)}hr\nShortfall: ${reqHours.toStringAsFixed(1)}hr'
                     : '${emp.fullName}\nDate: $dateStr\nStatus: ${statusInfo?.label ?? "Not Marked"}')));
 
+    final dayVisits = <SiteVisitRecord>[];
+    final seenVisitKeys = <String>{};
+    for (final v in [
+      if (emp.id > 0) ...?siteVisitMap['${emp.id}_$dateStr'],
+      if (empNum > 0 && empNum != emp.id) ...?siteVisitMap['${empNum}_$dateStr'],
+      if (empNameLower.isNotEmpty) ...?siteVisitMap['${empNameLower}_$dateStr'],
+    ]) {
+      final vKey = v.id > 0 ? 'id_${v.id}' : '${v.siteName}_${v.visitTime}';
+      if (seenVisitKeys.add(vKey)) dayVisits.add(v);
+    }
+
+    final dayOD = <OnDutyAssignment>[];
+    final seenOdKeys = <String>{};
+    for (final od in [
+      if (emp.id > 0) ...?odMap['${emp.id}_$dateStr'],
+      if (empNum > 0 && empNum != emp.id) ...?odMap['${empNum}_$dateStr'],
+      if (empNameLower.isNotEmpty) ...?odMap['${empNameLower}_$dateStr'],
+    ]) {
+      final oKey = od.id > 0 ? 'id_${od.id}' : '${od.date}_${od.purpose}';
+      if (seenOdKeys.add(oKey)) dayOD.add(od);
+    }
+
+    final scheduleLower = emp.workScheduleType.trim().toLowerCase();
+    final isSiteEmployee = emp.isDynamicEmployee ||
+        scheduleLower.contains('site') ||
+        scheduleLower.contains('flexible') ||
+        scheduleLower.contains('field');
+
+    if (dayVisits.isNotEmpty && (record == null || isSiteEmployee)) {
+      final badgeText = dayVisits.length > 1 ? '${dayVisits.length}S' : 'SV';
+      return Tooltip(
+        message: '${emp.fullName}\nDate: $dateStr\nSite Visits: ${dayVisits.length}\nTap to view site photos & timeline',
+        child: InkWell(
+          onTap: () {
+            if (widget.onSiteCellTap != null) {
+              widget.onSiteCellTap!(emp, date, dayVisits, dayOD);
+            } else {
+              widget.onCellTap(emp, date, record, statusInfo);
+            }
+          },
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            width: 32,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: const Color(0xFF9CC70A).withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: const Color(0xFF9CC70A),
+                width: 1,
+              ),
+            ),
+            child: Text(
+              badgeText,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF414A51),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Tooltip(
       message: tooltipMsg,
       child: InkWell(
-        onTap: () => widget.onCellTap(emp, date, record, statusInfo),
+        onTap: () {
+          if (isSiteEmployee && dayOD.isNotEmpty && widget.onSiteCellTap != null) {
+            widget.onSiteCellTap!(emp, date, dayVisits, dayOD);
+          } else {
+            widget.onCellTap(emp, date, record, statusInfo);
+          }
+        },
         borderRadius: BorderRadius.circular(8),
         child: Container(
           width: 32,
