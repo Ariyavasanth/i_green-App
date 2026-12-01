@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../employee/providers/employee_providers.dart';
@@ -29,9 +30,11 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _titleController;
   late TextEditingController _codeController;
+  late TextEditingController _customDurationController;
   String? _selectedAssignedTo;
   String _status = 'TODO';
   String _priority = 'MEDIUM';
+  String _customDurationUnit = 'HOURS';
   DateTime _createdAt = DateTime.now();
   DateTime _startTime = DateTime.now();
   DateTime? _endTime;
@@ -45,6 +48,18 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
     _selectedAssignedTo = task?.assignedTo ?? widget.initialAssignedTo;
     _status = task?.status ?? 'TODO';
     _priority = task?.priority ?? 'MEDIUM';
+    if (task != null && task.priority.toUpperCase() == 'CUSTOM') {
+      final hrs = task.slaDurationHours > 0 ? task.slaDurationHours : 1;
+      if (hrs >= 24 && hrs % 24 == 0) {
+        _customDurationUnit = 'DAYS';
+        _customDurationController = TextEditingController(text: '${hrs ~/ 24}');
+      } else {
+        _customDurationUnit = 'HOURS';
+        _customDurationController = TextEditingController(text: '$hrs');
+      }
+    } else {
+      _customDurationController = TextEditingController(text: '1');
+    }
     if (task != null) {
       _createdAt = task.createdAt;
       _startTime = task.startTime;
@@ -67,12 +82,21 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
   void dispose() {
     _titleController.dispose();
     _codeController.dispose();
+    _customDurationController.dispose();
     super.dispose();
   }
 
+  int _effectiveSlaHours() {
+    if (_priority == 'CUSTOM') {
+      final val = int.tryParse(_customDurationController.text.trim()) ?? 1;
+      final clamped = val < 1 ? 1 : val;
+      return _customDurationUnit == 'DAYS' ? clamped * 24 : clamped;
+    }
+    return TaskPriority.fromString(_priority).slaHours;
+  }
+
   DateTime _calculateDeadline() {
-    final priorityObj = TaskPriority.fromString(_priority);
-    return _createdAt.add(Duration(hours: priorityObj.slaHours));
+    return _createdAt.add(Duration(hours: _effectiveSlaHours()));
   }
 
   Future<void> _saveTask() async {
@@ -212,7 +236,7 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
 
     final repo = ref.read(taskRepositoryProvider);
     final taskId = widget.existingTask?.id ?? DateTime.now().millisecondsSinceEpoch.toString();
-    final priorityObj = TaskPriority.fromString(_priority);
+    final effectiveHours = _effectiveSlaHours();
     final deadline = _calculateDeadline();
     final currentEmpName = '${currentEmp?.firstName ?? ""} ${currentEmp?.lastName ?? ""}'.trim();
     final isSelf = widget.isSelfAssign || (empIdStr == currentEmp?.employeeId);
@@ -234,7 +258,7 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
       endTime: _endTime,
       status: _status,
       priority: _priority,
-      slaDurationHours: priorityObj.slaHours,
+      slaDurationHours: effectiveHours,
       deadline: deadline,
     );
 
@@ -274,6 +298,8 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
         return Colors.orange.shade800;
       case 'MEDIUM':
         return Colors.blue.shade700;
+      case 'CUSTOM':
+        return const Color(0xFF9CC70A);
       case 'LOW':
       default:
         return const Color(0xFF414A51);
@@ -344,7 +370,7 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
     final isOnDutyRunning = activeOD != null && (activeOD.status == 'IN_PROGRESS' || activeOD.status == 'ACTIVE');
 
     final deadline = _calculateDeadline();
-    final priorityObj = TaskPriority.fromString(_priority);
+    final effectiveHours = _effectiveSlaHours();
 
     final dialogTitle = widget.isSelfAssign
         ? 'Self-Assign Task'
@@ -543,6 +569,50 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
                     ],
                   ),
                 ],
+                if (_priority == 'CUSTOM') ...[
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextFormField(
+                          controller: _customDurationController,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          decoration: const InputDecoration(
+                            labelText: 'Custom Time *',
+                            hintText: 'e.g. 2',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                          validator: (val) {
+                            if (_priority != 'CUSTOM') return null;
+                            final n = int.tryParse(val?.trim() ?? '');
+                            if (n == null || n < 1) return 'Enter >= 1';
+                            return null;
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: _customDurationUnit,
+                          decoration: const InputDecoration(
+                            labelText: 'Unit',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'HOURS', child: Text('Hours')),
+                            DropdownMenuItem(value: 'DAYS', child: Text('Days')),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) setState(() => _customDurationUnit = val);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 14),
                 // SLA & Deadline Information Preview Card
                 Container(
@@ -574,7 +644,7 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            'Allowed Time: ${priorityObj.slaHours >= 24 ? '${priorityObj.slaHours ~/ 24} days' : '${priorityObj.slaHours} hours'}',
+                            'Allowed Time: ${effectiveHours >= 24 && effectiveHours % 24 == 0 ? '${effectiveHours ~/ 24} ${effectiveHours ~/ 24 == 1 ? 'day' : 'days'}' : '$effectiveHours ${effectiveHours == 1 ? 'hour' : 'hours'}'}',
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                           ),
                           Text(

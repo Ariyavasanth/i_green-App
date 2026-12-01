@@ -2,7 +2,8 @@ enum TaskPriority {
   low('LOW', 'Low (30 days)', Duration(days: 30), 720),
   medium('MEDIUM', 'Medium (15 days)', Duration(days: 15), 360),
   high('HIGH', 'High (8 hours)', Duration(hours: 8), 8),
-  veryHigh('VERY_HIGH', 'Very High (3 hours)', Duration(hours: 3), 3);
+  veryHigh('VERY_HIGH', 'Very High (3 hours)', Duration(hours: 3), 3),
+  custom('CUSTOM', 'Custom Time', Duration(hours: 1), 1);
 
   final String code;
   final String label;
