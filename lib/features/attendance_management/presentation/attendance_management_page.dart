@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -379,7 +380,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
 
     final rawSiteVisitsAsync = (_activeTab == AttendanceCategoryTab.siteVisitAttendance)
         ? ref.watch(siteVisitsForDatesProvider((
-            dates: siteQueryDates,
+            datesKey: siteQueryDates.join(','),
             employeeId: _selectedEmployeeId,
             siteName: _selectedSite != 'All' ? _selectedSite : null,
           )))
@@ -3598,11 +3599,25 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
 
             // ── HORIZONTALLY SCROLLABLE DAYS MATRIX ──
             Expanded(
-              child: SingleChildScrollView(
+              child: Scrollbar(
                 controller: _siteMatrixScrollController,
-                scrollDirection: Axis.horizontal,
-                physics: const ClampingScrollPhysics(),
-                child: SizedBox(
+                thumbVisibility: true,
+                trackVisibility: true,
+                interactive: true,
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(
+                    dragDevices: const {
+                      PointerDeviceKind.touch,
+                      PointerDeviceKind.mouse,
+                      PointerDeviceKind.trackpad,
+                    },
+                  ),
+                  child: SingleChildScrollView(
+                    controller: _siteMatrixScrollController,
+                    scrollDirection: Axis.horizontal,
+                    physics: const ClampingScrollPhysics(),
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: SizedBox(
                   width: daysToShow * dayColWidth + (daysToShow < daysInMonth ? 70.0 : 0.0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3795,6 +3810,8 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
                       ],
                     ],
                   ),
+                ),
+              ),
                 ),
               ),
             ),

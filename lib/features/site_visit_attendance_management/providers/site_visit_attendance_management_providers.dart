@@ -16,10 +16,13 @@ final allSiteVisitsProvider = FutureProvider.family<List<SiteVisitRecord>, ({Str
       ),
 );
 
-final siteVisitsForDatesProvider = FutureProvider.family<List<SiteVisitRecord>, ({List<String> dates, int? employeeId, String? siteName})>(
-  (ref, args) => ref.watch(siteVisitAttendanceManagementRepositoryProvider).getSiteVisitsForDates(
-        dates: args.dates,
-        employeeId: args.employeeId,
-        siteName: args.siteName,
-      ),
+final siteVisitsForDatesProvider = FutureProvider.family<List<SiteVisitRecord>, ({String datesKey, int? employeeId, String? siteName})>(
+  (ref, args) {
+    final dates = args.datesKey.split(',').where((d) => d.isNotEmpty).toList();
+    return ref.watch(siteVisitAttendanceManagementRepositoryProvider).getSiteVisitsForDates(
+          dates: dates,
+          employeeId: args.employeeId,
+          siteName: args.siteName,
+        );
+  },
 );
