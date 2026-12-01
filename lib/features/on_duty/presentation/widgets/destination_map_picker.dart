@@ -3,10 +3,15 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+
+import '../../../employee/providers/employee_providers.dart';
+import '../../domain/saved_location.dart';
+import '../../providers/saved_location_providers.dart';
 
 class SelectedDestination {
   const SelectedDestination({
@@ -60,7 +65,7 @@ class DestinationMapPickerScreen extends StatelessWidget {
   }
 }
 
-class DestinationMapPicker extends StatefulWidget {
+class DestinationMapPicker extends ConsumerStatefulWidget {
   const DestinationMapPicker({
     super.key,
     this.initialDestination,
@@ -79,10 +84,10 @@ class DestinationMapPicker extends StatefulWidget {
   final String? apiKey;
 
   @override
-  State<DestinationMapPicker> createState() => _DestinationMapPickerState();
+  ConsumerState<DestinationMapPicker> createState() => _DestinationMapPickerState();
 }
 
-class _DestinationMapPickerState extends State<DestinationMapPicker> with SingleTickerProviderStateMixin {
+class _DestinationMapPickerState extends ConsumerState<DestinationMapPicker> with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   Timer? _searchDebounceTimer;
@@ -90,6 +95,7 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
   int _geocodeRequestId = 0;
 
   bool _isSearching = false;
+  bool _isSearchFocused = false;
   bool _isLocatingUser = false;
   bool _hasLocationPermission = true;
   List<Map<String, dynamic>> _suggestions = [];
@@ -176,6 +182,7 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
   @override
   void initState() {
     super.initState();
+    _searchFocusNode.addListener(_onSearchFocusChanged);
     _zoomAnimationController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
@@ -204,6 +211,7 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
     _zoomAnimationController.dispose();
     _searchDebounceTimer?.cancel();
     _mapIdleDebounceTimer?.cancel();
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -901,6 +909,128 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
     }
   }
 
+  void _onSearchFocusChanged() {
+    if (mounted) {
+      setState(() => _isSearchFocused = _searchFocusNode.hasFocus);
+    }
+  }
+
+  void _selectSavedLocation(SavedLocation loc) {
+    _searchFocusNode.unfocus();
+    setState(() {
+      _isPlaceSelected = true;
+      _selectedLat = loc.latitude;
+      _selectedLng = loc.longitude;
+      _selectedName = loc.displayTitle;
+      _selectedAddress = loc.address;
+      _selectedRadius = loc.radius > 0 ? loc.radius : 200;
+      _searchController.text = loc.displayTitle;
+      _suggestions = [];
+      _zoomLevel = 16.0;
+      _isApplied = false;
+      _sessionToken = null;
+    });
+    _googleMapController?.animateCamera(
+      CameraUpdate.newLatLngZoom(LatLng(loc.latitude, loc.longitude), 16.0),
+    );
+  }
+
+  void _recordRecentDestination(SelectedDestination dest) {
+    final empId = ref.read(currentEmployeeProvider)?.id ?? 0;
+    if (empId <= 0) return;
+    final repo = ref.read(savedLocationRepositoryProvider);
+    repo.upsertLocation(
+      SavedLocation(
+        id: '',
+        employeeId: empId,
+        label: '',
+        placeName: dest.name,
+        address: dest.address,
+        latitude: dest.latitude,
+        longitude: dest.longitude,
+        radius: dest.radius,
+        isFavorite: false,
+        lastUsedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> _promptSaveFavorite({
+    SavedLocation? existing,
+    required double lat,
+    required double lng,
+    required String placeName,
+    required String address,
+    required int radius,
+  }) async {
+    final empId = ref.read(currentEmployeeProvider)?.id ?? 0;
+    if (empId <= 0) return;
+    final labelController = TextEditingController(
+      text: existing?.label.isNotEmpty == true ? existing!.label : placeName,
+    );
+    final savedLabel = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Row(
+          children: [
+            Icon(Icons.star_rounded, color: Color(0xFF9CC70A)),
+            SizedBox(width: 8),
+            Text('Save to Favorites', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF414A51))),
+          ],
+        ),
+        content: TextField(
+          controller: labelController,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Short Label (e.g. Client HQ)',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF9CC70A),
+              foregroundColor: const Color(0xFF414A51),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(labelController.text.trim()),
+            child: const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    labelController.dispose();
+    if (savedLabel == null) return;
+    final repo = ref.read(savedLocationRepositoryProvider);
+    if (existing != null && existing.id.isNotEmpty) {
+      await repo.toggleFavorite(existing.id, true, label: savedLabel.isNotEmpty ? savedLabel : placeName);
+    } else {
+      await repo.upsertLocation(
+        SavedLocation(
+          id: '',
+          employeeId: empId,
+          label: savedLabel.isNotEmpty ? savedLabel : placeName,
+          placeName: placeName,
+          address: address,
+          latitude: lat,
+          longitude: lng,
+          radius: radius,
+          isFavorite: true,
+          lastUsedAt: DateTime.now(),
+        ),
+      );
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Saved to Favorites'), backgroundColor: Color(0xFF414A51)),
+      );
+    }
+  }
+
   void _applyDestination() {
     if (_selectedLat == null || _selectedLng == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -917,6 +1047,7 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
       radius: _selectedRadius,
     );
 
+    _recordRecentDestination(dest);
     setState(() => _isApplied = true);
     widget.onDestinationSelected(dest);
   }
@@ -952,6 +1083,15 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
 
   @override
   Widget build(BuildContext context) {
+    final empId = ref.watch(currentEmployeeProvider)?.id ?? 0;
+    final savedLocations = empId > 0
+        ? (ref.watch(savedLocationsProvider(empId)).valueOrNull ?? const <SavedLocation>[])
+        : const <SavedLocation>[];
+    final showSavedOverlay = _suggestions.isEmpty &&
+        _isSearchFocused &&
+        _searchController.text.trim().isEmpty &&
+        savedLocations.isNotEmpty;
+
     if (widget.isFullScreen) {
       if (_isApplied && _selectedLat != null && _selectedLng != null) {
         return Scaffold(
@@ -993,6 +1133,7 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
                           longitude: _selectedLng!,
                           radius: _selectedRadius,
                         );
+                        _recordRecentDestination(dest);
                         widget.onDestinationSelected(dest);
                       },
                       child: const Text('Confirm & Return', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
@@ -1030,10 +1171,17 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
                   left: 12,
                   right: 12,
                   child: _buildSuggestionsOverlay(),
+                )
+              else if (showSavedOverlay)
+                Positioned(
+                  top: 72,
+                  left: 12,
+                  right: 12,
+                  child: _buildSavedLocationsOverlay(savedLocations),
                 ),
 
               // 4. Floating Map Type Controls (Top Right overlay under search card)
-              if (_suggestions.isEmpty)
+              if (_suggestions.isEmpty && !showSavedOverlay)
                 Positioned(
                   top: 74,
                   right: 12,
@@ -1090,8 +1238,15 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
               left: 12,
               right: 12,
               child: _buildSuggestionsOverlay(),
+            )
+          else if (showSavedOverlay)
+            Positioned(
+              top: 72,
+              left: 12,
+              right: 12,
+              child: _buildSavedLocationsOverlay(savedLocations),
             ),
-          if (_suggestions.isEmpty)
+          if (_suggestions.isEmpty && !showSavedOverlay)
             Positioned(
               top: 74,
               right: 12,
@@ -1247,6 +1402,115 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
           },
         ),
       ),
+    );
+  }
+
+  Widget _buildSavedLocationsOverlay(List<SavedLocation> savedList) {
+    final favorites = savedList.where((s) => s.isFavorite).toList();
+    final recents = savedList.where((s) => !s.isFavorite).take(6).toList();
+
+    return Material(
+      elevation: 8,
+      borderRadius: BorderRadius.circular(12),
+      color: Colors.white,
+      child: Container(
+        constraints: const BoxConstraints(maxHeight: 320),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (favorites.isNotEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 10, 14, 4),
+                  child: Text(
+                    'FAVORITES',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.6),
+                  ),
+                ),
+                ...favorites.map((loc) => _buildSavedLocationTile(loc)),
+              ],
+              if (recents.isNotEmpty) ...[
+                if (favorites.isNotEmpty) const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 10, 14, 4),
+                  child: Text(
+                    'RECENT PLACES',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.6),
+                  ),
+                ),
+                ...recents.map((loc) => _buildSavedLocationTile(loc)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSavedLocationTile(SavedLocation loc) {
+    return ListTile(
+      dense: true,
+      leading: Icon(
+        loc.isFavorite ? Icons.star_rounded : Icons.history_rounded,
+        size: 20,
+        color: loc.isFavorite ? const Color(0xFF9CC70A) : const Color(0xFF64748B),
+      ),
+      title: Text(
+        loc.displayTitle,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        loc.address.isNotEmpty ? '${loc.address} • ${loc.radius}m' : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)} • ${loc.radius}m',
+        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: loc.isFavorite
+          ? PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert, size: 18, color: Color(0xFF64748B)),
+              onSelected: (action) async {
+                final repo = ref.read(savedLocationRepositoryProvider);
+                if (action == 'rename') {
+                  await _promptSaveFavorite(
+                    existing: loc,
+                    lat: loc.latitude,
+                    lng: loc.longitude,
+                    placeName: loc.placeName,
+                    address: loc.address,
+                    radius: loc.radius,
+                  );
+                } else if (action == 'unfav') {
+                  await repo.toggleFavorite(loc.id, false);
+                } else if (action == 'delete') {
+                  await repo.deleteLocation(loc.id);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'rename', child: Text('Rename')),
+                PopupMenuItem(value: 'unfav', child: Text('Remove from Favorites')),
+                PopupMenuItem(value: 'delete', child: Text('Delete')),
+              ],
+            )
+          : IconButton(
+              icon: const Icon(Icons.star_border_rounded, size: 20, color: Color(0xFF94A3B8)),
+              tooltip: 'Save to Favorites',
+              onPressed: () => _promptSaveFavorite(
+                existing: loc,
+                lat: loc.latitude,
+                lng: loc.longitude,
+                placeName: loc.placeName,
+                address: loc.address,
+                radius: loc.radius,
+              ),
+            ),
+      onTap: () => _selectSavedLocation(loc),
     );
   }
 
@@ -1516,6 +1780,40 @@ class _DestinationMapPickerState extends State<DestinationMapPicker> with Single
                         ],
                       ),
                     ),
+                    if (_selectedLat != null && _selectedLng != null)
+                      Builder(
+                        builder: (context) {
+                          final empId = ref.watch(currentEmployeeProvider)?.id ?? 0;
+                          if (empId <= 0) return const SizedBox.shrink();
+                          final savedList = ref.watch(savedLocationsProvider(empId)).valueOrNull ?? const <SavedLocation>[];
+                          final matched = savedList.where(
+                            (s) => (s.latitude - _selectedLat!).abs() < 0.0005 && (s.longitude - _selectedLng!).abs() < 0.0005,
+                          ).firstOrNull;
+                          final isFav = matched?.isFavorite == true;
+                          return IconButton(
+                            icon: Icon(
+                              isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                              color: isFav ? const Color(0xFF9CC70A) : const Color(0xFF64748B),
+                              size: 24,
+                            ),
+                            tooltip: isFav ? 'Remove from Favorites' : 'Save to Favorites',
+                            onPressed: () async {
+                              if (isFav && matched != null) {
+                                await ref.read(savedLocationRepositoryProvider).toggleFavorite(matched.id, false);
+                              } else {
+                                await _promptSaveFavorite(
+                                  existing: matched,
+                                  lat: _selectedLat!,
+                                  lng: _selectedLng!,
+                                  placeName: _selectedName.isNotEmpty ? _selectedName : 'Saved Site',
+                                  address: _selectedAddress,
+                                  radius: _selectedRadius,
+                                );
+                              }
+                            },
+                          );
+                        },
+                      ),
                   ],
                 ),
                 const SizedBox(height: 8),

@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../employee/providers/employee_providers.dart';
 import '../../domain/on_duty_site.dart';
+import '../../domain/saved_location.dart';
+import '../../providers/saved_location_providers.dart';
 import 'destination_map_picker.dart';
 
-class AddSiteDialog extends StatefulWidget {
+class AddSiteDialog extends ConsumerStatefulWidget {
   const AddSiteDialog({
     super.key,
     this.siteNumber = 1,
@@ -13,10 +17,10 @@ class AddSiteDialog extends StatefulWidget {
   final OnDutySite? existingSite;
 
   @override
-  State<AddSiteDialog> createState() => _AddSiteDialogState();
+  ConsumerState<AddSiteDialog> createState() => _AddSiteDialogState();
 }
 
-class _AddSiteDialogState extends State<AddSiteDialog> {
+class _AddSiteDialogState extends ConsumerState<AddSiteDialog> {
   final _formKey = GlobalKey<FormState>();
 
   late final TextEditingController _siteNameController;
@@ -89,6 +93,23 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
     }
 
     final siteName = _siteNameController.text.trim();
+    final empId = ref.read(currentEmployeeProvider)?.id ?? 0;
+    if (empId > 0) {
+      ref.read(savedLocationRepositoryProvider).upsertLocation(
+            SavedLocation(
+              id: '',
+              employeeId: empId,
+              label: '',
+              placeName: _destination!.name.isNotEmpty ? _destination!.name : siteName,
+              address: _destination!.address,
+              latitude: _destination!.latitude,
+              longitude: _destination!.longitude,
+              radius: _selectedRadius,
+              isFavorite: false,
+              lastUsedAt: DateTime.now(),
+            ),
+          );
+    }
     final site = OnDutySite(
       siteId: widget.existingSite?.siteId ?? DateTime.now().millisecondsSinceEpoch.toString(),
       siteName: siteName,
@@ -110,6 +131,10 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
     final theme = Theme.of(context);
     final primaryColor = const Color(0xFF9CC70A);
     final darkAccent = const Color(0xFF414A51);
+    final empId = ref.watch(currentEmployeeProvider)?.id ?? 0;
+    final savedLocations = empId > 0
+        ? (ref.watch(savedLocationsProvider(empId)).valueOrNull ?? const <SavedLocation>[])
+        : const <SavedLocation>[];
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -174,13 +199,139 @@ class _AddSiteDialogState extends State<AddSiteDialog> {
                 ),
                 const SizedBox(height: 14),
 
-                // Location Map Selection Card
-                Text(
-                  'Location & Geofence *',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: Colors.grey.shade800,
+                if (savedLocations.isNotEmpty) ...[
+                  Text(
+                    'Saved & Recent Places',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade800,
+                    ),
                   ),
+                  const SizedBox(height: 6),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: savedLocations.take(10).map((loc) {
+                        final isSelected = _destination != null &&
+                            (_destination!.latitude - loc.latitude).abs() < 0.0005 &&
+                            (_destination!.longitude - loc.longitude).abs() < 0.0005;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ActionChip(
+                            avatar: Icon(
+                              loc.isFavorite ? Icons.star_rounded : Icons.history_rounded,
+                              size: 16,
+                              color: loc.isFavorite ? primaryColor : Colors.grey.shade600,
+                            ),
+                            label: Text(
+                              loc.displayTitle,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                color: darkAccent,
+                              ),
+                            ),
+                            backgroundColor: isSelected ? primaryColor.withOpacity(0.18) : const Color(0xFFF8FAFC),
+                            side: BorderSide(
+                              color: isSelected ? primaryColor : Colors.grey.shade300,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _destination = SelectedDestination(
+                                  name: loc.placeName.isNotEmpty ? loc.placeName : loc.displayTitle,
+                                  address: loc.address,
+                                  latitude: loc.latitude,
+                                  longitude: loc.longitude,
+                                  radius: loc.radius > 0 ? loc.radius : 200,
+                                );
+                                _selectedRadius = loc.radius > 0 ? loc.radius : 200;
+                                _siteNameController.text = loc.displayTitle;
+                              });
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                // Location Map Selection Card
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Location & Geofence *',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade800,
+                      ),
+                    ),
+                    if (_destination != null && empId > 0)
+                      Builder(
+                        builder: (context) {
+                          final matched = savedLocations.where(
+                            (s) =>
+                                (s.latitude - _destination!.latitude).abs() < 0.0005 &&
+                                (s.longitude - _destination!.longitude).abs() < 0.0005,
+                          ).firstOrNull;
+                          final isFav = matched?.isFavorite == true;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () async {
+                              final repo = ref.read(savedLocationRepositoryProvider);
+                              if (isFav && matched != null) {
+                                await repo.toggleFavorite(matched.id, false);
+                              } else {
+                                final customLabel = _siteNameController.text.trim().isNotEmpty
+                                    ? _siteNameController.text.trim()
+                                    : (_destination!.name.isNotEmpty ? _destination!.name : 'Saved Site');
+                                if (matched != null && matched.id.isNotEmpty) {
+                                  await repo.toggleFavorite(matched.id, true, label: customLabel);
+                                } else {
+                                  await repo.upsertLocation(
+                                    SavedLocation(
+                                      id: '',
+                                      employeeId: empId,
+                                      label: customLabel,
+                                      placeName: _destination!.name.isNotEmpty ? _destination!.name : customLabel,
+                                      address: _destination!.address,
+                                      latitude: _destination!.latitude,
+                                      longitude: _destination!.longitude,
+                                      radius: _selectedRadius,
+                                      isFavorite: true,
+                                      lastUsedAt: DateTime.now(),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                                    size: 18,
+                                    color: isFav ? primaryColor : Colors.grey.shade600,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    isFav ? 'Favorited' : 'Save Fav',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: isFav ? darkAccent : Colors.grey.shade700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 6),
                 InkWell(
