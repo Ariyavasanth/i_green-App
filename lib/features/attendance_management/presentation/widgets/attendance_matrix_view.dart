@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -9,7 +10,7 @@ import '../../../leave/domain/leave_request.dart';
 import '../../../on_duty/domain/on_duty_assignment.dart';
 import '../../../permission/domain/permission_request.dart';
 
-class AttendanceMatrixView extends StatelessWidget {
+class AttendanceMatrixView extends StatefulWidget {
   const AttendanceMatrixView({
     super.key,
     required this.focusedMonth,
@@ -37,14 +38,27 @@ class AttendanceMatrixView extends StatelessWidget {
   ) onCellTap;
 
   @override
+  State<AttendanceMatrixView> createState() => _AttendanceMatrixViewState();
+}
+
+class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
+  final ScrollController _horizontalScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _horizontalScrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final year = focusedMonth.year;
-    final month = focusedMonth.month;
+    final year = widget.focusedMonth.year;
+    final month = widget.focusedMonth.month;
     final daysInMonth = DateTime(year, month + 1, 0).day;
 
     // Index records by unique employee identifier + date string "DD-MM-YYYY"
     final recordMap = <String, AttendanceRecord>{};
-    for (final r in records) {
+    for (final r in widget.records) {
       final dt = _parseKey(r.date);
       final dateKey = dt != null
           ? '${dt.day.toString().padLeft(2, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.year}'
@@ -69,7 +83,7 @@ class AttendanceMatrixView extends StatelessWidget {
       }
     }
 
-    if (employees.isEmpty) {
+    if (widget.employees.isEmpty) {
       return Container(
         decoration: BoxDecoration(
           color: Colors.white,
@@ -141,7 +155,7 @@ class AttendanceMatrixView extends StatelessWidget {
                     ),
                     const Divider(height: 1, color: Color(0xFFF1F5F9)),
                     // Rows
-                    for (final emp in employees) ...[
+                    for (final emp in widget.employees) ...[
                       Container(
                         height: rowHeight,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -192,10 +206,25 @@ class AttendanceMatrixView extends StatelessWidget {
 
               // ── SCROLLABLE RIGHT GRID (Days 1..N) ──
               Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  child: SizedBox(
+                child: Scrollbar(
+                  controller: _horizontalScrollController,
+                  thumbVisibility: true,
+                  trackVisibility: true,
+                  interactive: true,
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: const {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                      },
+                    ),
+                    child: SingleChildScrollView(
+                      controller: _horizontalScrollController,
+                      scrollDirection: Axis.horizontal,
+                      physics: const ClampingScrollPhysics(),
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: SizedBox(
                     width: daysInMonth * dayColWidth,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -241,7 +270,7 @@ class AttendanceMatrixView extends StatelessWidget {
                         ),
                         const Divider(height: 1, color: Color(0xFFF1F5F9)),
                         // Data rows
-                        for (final emp in employees) ...[
+                        for (final emp in widget.employees) ...[
                           SizedBox(
                             height: rowHeight,
                             child: Row(
@@ -261,6 +290,8 @@ class AttendanceMatrixView extends StatelessWidget {
                       ],
                     ),
                   ),
+                ),
+                ),
                 ),
               ),
             ],
@@ -384,11 +415,11 @@ class AttendanceMatrixView extends StatelessWidget {
       employee: emp,
       date: date,
       record: record,
-      leaves: leaves,
-      onDutyAssignments: onDutyAssignments,
-      holidays: holidays,
-      permissions: permissions,
-      referenceDate: (focusedMonth.year == DateTime.now().year && focusedMonth.month == DateTime.now().month)
+      leaves: widget.leaves,
+      onDutyAssignments: widget.onDutyAssignments,
+      holidays: widget.holidays,
+      permissions: widget.permissions,
+      referenceDate: (widget.focusedMonth.year == DateTime.now().year && widget.focusedMonth.month == DateTime.now().month)
           ? null
           : DateTime(year, month, day, 23, 59),
     );
@@ -421,7 +452,7 @@ class AttendanceMatrixView extends StatelessWidget {
     return Tooltip(
       message: tooltipMsg,
       child: InkWell(
-        onTap: () => onCellTap(emp, date, record, statusInfo),
+        onTap: () => widget.onCellTap(emp, date, record, statusInfo),
         borderRadius: BorderRadius.circular(8),
         child: Container(
           width: 32,
