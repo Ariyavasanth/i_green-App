@@ -224,9 +224,7 @@ class _MyProfilePageState extends ConsumerState<MyProfilePage> {
 
     if (confirm != true) return;
 
-    ref.read(currentUserEmailProvider.notifier).state = null;
-    await ref.read(authSessionStorageProvider).writeUserEmail(null);
-    await ref.read(authenticationRepositoryProvider).signOut();
+    await ref.read(authSessionControllerProvider).logout();
     AttendanceLocationService.instance.stopPeriodicGeofenceMonitoring();
     ref.invalidate(employeesProvider);
     ref.invalidate(allEmployeesProvider);

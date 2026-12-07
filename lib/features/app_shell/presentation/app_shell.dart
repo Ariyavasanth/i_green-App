@@ -950,9 +950,7 @@ class _TopBar extends ConsumerWidget {
                       context.go('/my-profile');
                     } else if (value == 'logout') {
                       AttendanceLocationService.instance.stopPeriodicGeofenceMonitoring();
-                      ref.read(currentUserEmailProvider.notifier).state = null;
-                      await ref.read(authSessionStorageProvider).writeUserEmail(null);
-                      await ref.read(authenticationRepositoryProvider).signOut();
+                      await ref.read(authSessionControllerProvider).logout();
                       ref.invalidate(employeesProvider);
                       ref.invalidate(allEmployeesProvider);
                       ref.invalidate(currentEmployeeProvider);

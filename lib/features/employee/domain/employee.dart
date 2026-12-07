@@ -244,6 +244,8 @@ class Employee {
     this.teamName = '',
     this.disciplinaryRecords = '',
     this.temporaryPassword = '',
+    this.passwordHash = '',
+    this.encryptedPassword = '',
     this.accessPermissions = const [],
     this.requiredWorkingHours = 9.0,
     this.isStaticEmployee = false,
@@ -878,6 +880,8 @@ class Employee {
 
   final String disciplinaryRecords;
   final String temporaryPassword;
+  final String passwordHash;
+  final String encryptedPassword;
   final List<String> accessPermissions;
 
   final double requiredWorkingHours;
@@ -1064,6 +1068,8 @@ class Employee {
       'team_name': teamName,
       'disciplinary_records': disciplinaryRecords,
       'temporary_password': temporaryPassword,
+      'password_hash': passwordHash,
+      'encrypted_password': encryptedPassword,
       'access_permissions': jsonEncode(accessPermissions),
       'required_working_hours': requiredWorkingHours,
       'is_static_employee': isStaticEmployee ? 1 : 0,
@@ -1295,6 +1301,8 @@ class Employee {
       teamName: map['team_name'] as String? ?? '',
       disciplinaryRecords: map['disciplinary_records'] as String? ?? '',
       temporaryPassword: map['temporary_password'] as String? ?? '',
+      passwordHash: map['password_hash'] as String? ?? '',
+      encryptedPassword: map['encrypted_password'] as String? ?? '',
       accessPermissions: () {
         final raw = map['access_permissions'] ?? map['accessPermissions'];
         if (raw == null) return <String>[];
@@ -1541,6 +1549,8 @@ class Employee {
     String? teamName,
     String? disciplinaryRecords,
     String? temporaryPassword,
+    String? passwordHash,
+    String? encryptedPassword,
     List<String>? accessPermissions,
     double? requiredWorkingHours,
     bool? isStaticEmployee,
@@ -1685,6 +1695,8 @@ class Employee {
       teamName: teamName ?? this.teamName,
       disciplinaryRecords: disciplinaryRecords ?? this.disciplinaryRecords,
       temporaryPassword: temporaryPassword ?? this.temporaryPassword,
+      passwordHash: passwordHash ?? this.passwordHash,
+      encryptedPassword: encryptedPassword ?? this.encryptedPassword,
       accessPermissions: accessPermissions ?? this.accessPermissions,
       requiredWorkingHours: requiredWorkingHours ?? this.requiredWorkingHours,
       isStaticEmployee: isStaticEmployee ?? this.isStaticEmployee,

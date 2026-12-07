@@ -125,7 +125,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     controller.forward();
   }
 
-  void _navigateNext() {
+  Future<void> _navigateNext() async {
     if (!mounted) return;
 
     if (widget.onFinish != null) {
@@ -147,6 +147,12 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     }
 
     // Default GoRouter flow based on auth state
+    final session = await ref.read(authSessionControllerProvider).ensureValidSession();
+    if (!mounted) return;
+    if (session != null) {
+      context.go('/module-dashboard');
+      return;
+    }
     final email = ref.read(currentUserEmailProvider);
     if (email != null && email.trim().isNotEmpty) {
       context.go('/module-dashboard');

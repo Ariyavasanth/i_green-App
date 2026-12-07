@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -49,16 +50,23 @@ class _LoginFormWidgetState extends ConsumerState<LoginFormWidget> {
     });
     final repository = ref.read(authenticationRepositoryProvider);
     try {
-      final valid = await repository.verifyOtp(email: _email.text.trim(), otp: _otp.text);
+      final session = await repository.loginWithPassword(
+        identifier: _email.text.trim(),
+        password: _otp.text,
+        platform: kIsWeb ? 'web' : defaultTargetPlatform.name,
+      );
       if (!mounted) return;
-      if (valid) {
-        final userEmail = _email.text.trim();
+      if (session != null) {
+        final userEmail = session.email.isNotEmpty
+            ? session.email
+            : _email.text.trim();
+        await ref.read(authSessionStorageProvider).writeAuthSession(session);
+        ref.read(currentAuthSessionProvider.notifier).state = session;
         ref.read(currentUserEmailProvider.notifier).state = userEmail;
-        await ref.read(authSessionStorageProvider).writeUserEmail(userEmail);
-        
+
         // Refresh employee state for the authenticated user
         ref.invalidate(currentEmployeeProvider);
-        
+
         if (mounted) context.go('/module-dashboard');
       } else {
         setState(() {

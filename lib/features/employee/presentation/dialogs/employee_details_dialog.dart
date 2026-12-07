@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../authentication/providers/authentication_providers.dart';
 import '../../domain/employee.dart';
+import '../../providers/employee_providers.dart';
 
 class EmployeeDetailsDialog extends StatelessWidget {
   const EmployeeDetailsDialog({required this.employee, super.key});
@@ -899,10 +903,11 @@ class EmployeeDetailsDialog extends StatelessWidget {
         _buildSectionHeader('Credentials'),
         _buildInfoGrid([
           _InfoItem('Employee ID', employee.employeeId),
-          _InfoItem('Temporary Password', employee.temporaryPassword),
           _InfoItem('User Type', employee.userType),
           _InfoItem('Status', employee.status),
         ]),
+        const SizedBox(height: 16),
+        _AdminCredentialsPanel(employee: employee),
       ],
     );
   }
@@ -988,4 +993,179 @@ class _InfoItem {
   const _InfoItem(this.label, this.value);
   final String label;
   final String value;
+}
+
+class _AdminCredentialsPanel extends ConsumerStatefulWidget {
+  const _AdminCredentialsPanel({required this.employee});
+
+  final Employee employee;
+
+  @override
+  ConsumerState<_AdminCredentialsPanel> createState() =>
+      _AdminCredentialsPanelState();
+}
+
+class _AdminCredentialsPanelState
+    extends ConsumerState<_AdminCredentialsPanel> {
+  bool _revealed = false;
+  bool _loadingPassword = false;
+  bool _revokingSessions = false;
+  String? _decryptedPassword;
+
+  bool _isAuthorisedAdmin(Employee? requester) {
+    if (requester == null) return false;
+    final type = requester.userType.trim().toUpperCase();
+    return requester.isSuperAdmin ||
+        type == 'ADMIN' ||
+        type == 'SUPER ADMIN' ||
+        type == 'SUPER_ADMIN';
+  }
+
+  Future<void> _toggleReveal(Employee requester) async {
+    if (_revealed) {
+      setState(() => _revealed = false);
+      return;
+    }
+    setState(() => _loadingPassword = true);
+    try {
+      final repo = ref.read(authenticationRepositoryProvider);
+      final decrypted = await repo.getDecryptedPasswordForAdmin(
+        targetEmployee: widget.employee,
+        requester: requester,
+      );
+      if (!mounted) return;
+      setState(() {
+        _decryptedPassword = decrypted;
+        _revealed = true;
+      });
+    } finally {
+      if (mounted) setState(() => _loadingPassword = false);
+    }
+  }
+
+  Future<void> _revokeAllSessions() async {
+    setState(() => _revokingSessions = true);
+    try {
+      final repo = ref.read(authenticationRepositoryProvider);
+      await repo.revokeAllSessionsForEmployee(
+        employeeId: widget.employee.employeeId,
+        reason: 'admin_revoked',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'All active sessions revoked for ${widget.employee.employeeId}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _revokingSessions = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final requester = ref.watch(currentEmployeeProvider);
+    final isAdmin = _isAuthorisedAdmin(requester);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9FAFB),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFEAECF0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Password & Session Security',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Employee Password',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      !isAdmin
+                          ? 'Restricted to Admin'
+                          : (_revealed
+                              ? (_decryptedPassword?.isNotEmpty == true
+                                  ? _decryptedPassword!
+                                  : 'Not set')
+                              : '••••••••••'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isAdmin && requester != null) ...[
+                TextButton.icon(
+                  onPressed:
+                      _loadingPassword ? null : () => _toggleReveal(requester),
+                  icon: Icon(
+                    _revealed ? Icons.visibility_off : Icons.visibility,
+                    size: 16,
+                  ),
+                  label: Text(_revealed ? 'Hide' : 'View'),
+                ),
+                if (_revealed && (_decryptedPassword?.isNotEmpty == true))
+                  IconButton(
+                    tooltip: 'Copy password',
+                    icon: const Icon(Icons.copy, size: 16),
+                    onPressed: () {
+                      Clipboard.setData(
+                        ClipboardData(text: _decryptedPassword!),
+                      );
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Password copied')),
+                      );
+                    },
+                  ),
+              ],
+            ],
+          ),
+          if (isAdmin) ...[
+            const Divider(height: 20),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _revokingSessions ? null : _revokeAllSessions,
+                icon: const Icon(Icons.logout, size: 16),
+                label: Text(
+                  _revokingSessions
+                      ? 'Revoking Sessions...'
+                      : 'Revoke All Active Sessions',
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFB42318),
+                  side: const BorderSide(color: Color(0xFFFECDCA)),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

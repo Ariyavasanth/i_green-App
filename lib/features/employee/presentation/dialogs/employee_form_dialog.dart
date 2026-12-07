@@ -7,6 +7,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/time_formatter.dart';
 import '../../domain/employee.dart';
 import '../../providers/employee_providers.dart';
+import '../../../authentication/services/password_security_service.dart';
 import '../../../organization/providers/organization_providers.dart';
 
 import '../employee_registration_page.dart';
@@ -49,6 +50,8 @@ class _EmployeeFormDialogState extends ConsumerState<EmployeeFormDialog> {
   late final TextEditingController _outTimeController;
   late final TextEditingController _allowedLeavesController;
   late final TextEditingController _leaveEffectiveDateController;
+  late final TextEditingController _passwordController;
+  bool _obscurePassword = true;
   bool _isSaving = false;
   late Set<String> _selectedPermissions;
   String _phoneCountryCode = '+91';
@@ -112,6 +115,7 @@ class _EmployeeFormDialogState extends ConsumerState<EmployeeFormDialog> {
     _joiningDateController = TextEditingController(
       text: emp?.joiningDate ?? DateTime.now().toString().split(' ')[0],
     );
+    _passwordController = TextEditingController();
     _leaveAllocationFrequency = emp?.leaveAllocationFrequency ?? 'Monthly';
     _inTimeController = TextEditingController(text: emp?.inTime ?? '');
     _outTimeController = TextEditingController(text: emp?.outTime ?? '');
@@ -171,6 +175,7 @@ class _EmployeeFormDialogState extends ConsumerState<EmployeeFormDialog> {
   @override
   void dispose() {
     _empIdController.dispose();
+    _passwordController.dispose();
     _firstNameController.dispose();
     _lastNameController.dispose();
     _emailController.dispose();
@@ -385,6 +390,7 @@ class _EmployeeFormDialogState extends ConsumerState<EmployeeFormDialog> {
                 accessPermissions: _selectedPermissions.toList(),
                 isStaticEmployee: _workScheduleType == 'Fixed Schedule',
                 isDynamicEmployee: _workScheduleType == 'Flexible Schedule',
+                temporaryPassword: _passwordController.text.trim(),
               );
 
       if (isEdit) {
@@ -933,7 +939,56 @@ class _EmployeeFormDialogState extends ConsumerState<EmployeeFormDialog> {
                       if (val != null) setState(() => _status = val);
                     },
                   ),
-                  child2: const SizedBox.shrink(),
+                  child2: TextFormField(
+                    controller: _passwordController,
+                    obscureText: _obscurePassword,
+                    decoration: InputDecoration(
+                      labelText: widget.employee == null
+                          ? 'Login Password *'
+                          : 'New Password (optional)',
+                      hintText: widget.employee == null
+                          ? 'Enter or generate password'
+                          : 'Leave blank to keep existing',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Generate password',
+                            icon: const Icon(Icons.auto_fix_high, size: 18),
+                            onPressed: () {
+                              setState(() {
+                                _passwordController.text =
+                                    PasswordSecurityService
+                                        .generateRandomPassword(length: 10);
+                              });
+                            },
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility_off
+                                  : Icons.visibility,
+                              size: 18,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscurePassword = !_obscurePassword,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    validator: (v) {
+                      if (widget.employee == null &&
+                          (v == null || v.trim().isEmpty)) {
+                        return 'Password is required';
+                      }
+                      if (v != null && v.trim().isNotEmpty && v.trim().length < 6) {
+                        return 'Minimum 6 characters';
+                      }
+                      return null;
+                    },
+                  ),
                 ),
                 const SizedBox(height: 12),
                 _buildFieldPair(

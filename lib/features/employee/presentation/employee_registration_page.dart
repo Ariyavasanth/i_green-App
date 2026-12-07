@@ -17,6 +17,7 @@ import '../domain/correction_request.dart';
 import '../providers/employee_providers.dart';
 import '../services/offer_letter_generator.dart';
 import '../services/welcome_letter_generator.dart';
+import '../../authentication/services/password_security_service.dart';
 import '../../salary_settings/domain/salary_settings.dart';
 import '../../salary_settings/providers/salary_settings_providers.dart';
 import '../../attendance_settings/presentation/widgets/attendance_location_fields.dart';
@@ -435,13 +436,7 @@ class _EmployeeRegistrationPageState
   }
 
   void _generateRandomPassword() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#';
-    final rnd = List.generate(
-      8,
-      (i) =>
-          chars[(DateTime.now().microsecondsSinceEpoch + i * 17) %
-              chars.length],
-    ).join();
+    final rnd = PasswordSecurityService.generateRandomPassword(length: 10);
     setState(() {
       _passwordController.text = rnd;
     });

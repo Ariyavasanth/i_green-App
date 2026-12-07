@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 
+import '../../authentication/services/password_security_service.dart';
 import '../../organization/domain/column_preference.dart';
 import '../domain/candidate_response.dart';
 import '../domain/correction_request.dart';
@@ -203,9 +204,23 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     return 'employee_management/profiles/$normalizedRole/$normalizedId';
   }
 
+  // Helper: Hash password for login verification and encrypt for authorised Admin viewing.
+  Employee _applyPasswordSecurity(Employee emp) {
+    final plain = emp.temporaryPassword.trim();
+    if (plain.isEmpty) return emp;
+    final hash = PasswordSecurityService.hashPassword(plain);
+    final encrypted = PasswordSecurityService.encryptPasswordForAdmin(plain);
+    return emp.copyWith(
+      temporaryPassword: '',
+      passwordHash: hash,
+      encryptedPassword: encrypted,
+    );
+  }
+
   // Helper: Map Employee object to Firestore document map
   Map<String, dynamic> _employeeToFirestore(Employee emp) {
-    final map = emp.toMap();
+    final securedEmp = _applyPasswordSecurity(emp);
+    final map = securedEmp.toMap();
 
     // Convert list objects into native Firestore Array of Maps instead of raw JSON strings
     map['education_items'] = emp.educationItems.map((e) => e.toMap()).toList();
@@ -610,7 +625,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
 
     final docId = emp.employeeId;
     final permanentUid = emp.employeeUid.isNotEmpty ? emp.employeeUid : docId;
-    emp = emp.copyWith(employeeUid: permanentUid);
+    emp = _applyPasswordSecurity(emp.copyWith(employeeUid: permanentUid));
 
     if (emp.profileImageUrl.isNotEmpty && !isInMemory) {
       final storageUrl = await _uploadEmployeePhotoToStorage(
@@ -662,7 +677,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   @override
   Future<void> updateEmployee(Employee employee) async {
     await _validateReportingManager(employee, isUpdate: true);
-    var emp = employee;
+    var emp = _applyPasswordSecurity(employee);
     String docId = emp.employeeId.isNotEmpty
         ? emp.employeeId
         : (emp.id != 0 ? emp.id.toString() : '');
