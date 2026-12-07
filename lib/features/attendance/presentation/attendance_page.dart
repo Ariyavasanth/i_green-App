@@ -50,6 +50,11 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
   DateTime _focusedMonth = DateTime.now();
 
   Timer? _liveClockTimer;
+  StreamSubscription<Position>? _prewarmPositionSub;
+  static Position? _prewarmedPosition;
+  static DateTime? _prewarmedAt;
+  static VoidCallback? _onVerificationDialogOpened;
+  static VoidCallback? _onVerificationDialogClosed;
   int? _monitoredEmployeeId;
   bool _isCheckOutReminderDialogOpen = false;
   bool _isExitWarningDialogOpen = false;
@@ -61,7 +66,51 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
   void initState() {
     super.initState();
     _startLiveClockTimer();
+    _onVerificationDialogOpened = () {
+      _prewarmPositionSub?.cancel();
+      _prewarmPositionSub = null;
+    };
+    _onVerificationDialogClosed = () {
+      if (mounted) {
+        _startPrewarmLocation();
+      }
+    };
+    _startPrewarmLocation();
     AttendanceLocationService.instance.exitCountdownNotifier.addListener(_onExitCountdownChanged);
+  }
+
+  Future<void> _startPrewarmLocation() async {
+    try {
+      final status = await LocationPermissionHelper.checkLocationStatus();
+      if (status != LocationAccessStatus.granted || !mounted) return;
+      final settings = kIsWeb
+          ? WebSettings(
+              accuracy: LocationAccuracy.best,
+              maximumAge: Duration.zero,
+            )
+          : const LocationSettings(
+              accuracy: LocationAccuracy.best,
+            );
+      _prewarmPositionSub?.cancel();
+      _prewarmPositionSub = Geolocator.getPositionStream(
+        locationSettings: settings,
+      ).listen(
+        (pos) {
+          if (!mounted) return;
+          final isBetter = _prewarmedPosition == null ||
+              _prewarmedAt == null ||
+              DateTime.now().difference(_prewarmedAt!).inSeconds >= 15 ||
+              (pos.accuracy > 0 &&
+                  (_prewarmedPosition!.accuracy <= 0 ||
+                      pos.accuracy <= _prewarmedPosition!.accuracy));
+          if (isBetter) {
+            _prewarmedPosition = pos;
+            _prewarmedAt = DateTime.now();
+          }
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
   }
 
   void _onExitCountdownChanged() {
@@ -253,6 +302,10 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
   @override
   void dispose() {
     _liveClockTimer?.cancel();
+    _onVerificationDialogOpened = null;
+    _onVerificationDialogClosed = null;
+    _prewarmPositionSub?.cancel();
+    _prewarmPositionSub = null;
     _reasonController.dispose();
     AttendanceLocationService.instance.exitCountdownNotifier.removeListener(_onExitCountdownChanged);
     AttendanceLocationService.instance.clearActiveRef(ref);
@@ -5308,7 +5361,14 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
   String? _locationMessage;
   LocationAccessStatus _locationAccessStatus = LocationAccessStatus.granted;
   static const double _maxAllowedGpsAccuracyMeters = 200;
+  static const Duration _gpsSettleTimeout = Duration(seconds: 30);
   StreamSubscription<Position>? _webPositionSub;
+  StreamSubscription<Position>? _liveDialogSub;
+  Timer? _liveSettleTimer;
+  Completer<Position>? _activeGpsCompleter;
+  int _locationRequestId = 0;
+  Position? _latestAccuratePosition;
+  DateTime? _latestAccurateAt;
 
   String _formatKey(DateTime date) =>
       '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
@@ -5317,71 +5377,154 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _AttendancePageState._onVerificationDialogOpened?.call();
     _refreshLocationGate();
   }
 
   @override
   void dispose() {
+    _locationRequestId++;
+    _liveSettleTimer?.cancel();
+    _liveSettleTimer = null;
+    _liveDialogSub?.cancel();
+    _liveDialogSub = null;
     _webPositionSub?.cancel();
     _webPositionSub = null;
+    if (_activeGpsCompleter != null && !_activeGpsCompleter!.isCompleted) {
+      _activeGpsCompleter!.completeError(StateError('Location verification cancelled'));
+    }
+    _activeGpsCompleter = null;
+    _AttendancePageState._onVerificationDialogClosed?.call();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  /// Acquires the most accurate GPS fix available.
-  /// On Web (Chrome), skips coarse one-shot fixes by briefly listening to
-  /// watchPosition with WebSettings(accuracy: best, maximumAge: 0) so the
-  /// browser GPS hardware has time to lock on satellites instead of returning
-  /// the first coarse network/cell-tower reading.
+  LocationSettings _bestLocationSettings() {
+    return kIsWeb
+        ? WebSettings(
+            accuracy: LocationAccuracy.best,
+            maximumAge: Duration.zero,
+          )
+        : const LocationSettings(
+            accuracy: LocationAccuracy.best,
+          );
+  }
+
+  bool _isFreshAccurateFix(
+    Position? pos,
+    DateTime? at, {
+    double targetLat = 0,
+    double targetLng = 0,
+    int targetRadius = 0,
+    int maxAgeSeconds = 20,
+  }) {
+    if (pos == null || at == null) return false;
+    if (DateTime.now().difference(at).inSeconds > maxAgeSeconds) return false;
+    if (pos.accuracy <= 0 || pos.accuracy > _maxAllowedGpsAccuracyMeters) return false;
+    if (pos.accuracy <= 30) return true;
+    final hasTarget = targetLat != 0 || targetLng != 0;
+    if (!hasTarget) return true;
+    final dist = Geolocator.distanceBetween(
+      targetLat,
+      targetLng,
+      pos.latitude,
+      pos.longitude,
+    );
+    return targetRadius > 0 && dist <= targetRadius;
+  }
+
+  /// Acquires the most accurate GPS fix available on both Web and Native.
+  /// Listens to the highest-accuracy position stream for up to 30 seconds so
+  /// GPS hardware has time to lock on satellites instead of returning a coarse
+  /// network/cell-tower reading. Finishes immediately once a precise fix arrives.
   Future<Position> _acquireBestPosition({
     double targetLat = 0,
     double targetLng = 0,
     int targetRadius = 0,
   }) async {
-    if (!kIsWeb) {
-      return Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-        ),
-      );
+    if (_isFreshAccurateFix(
+      _latestAccuratePosition,
+      _latestAccurateAt,
+      targetLat: targetLat,
+      targetLng: targetLng,
+      targetRadius: targetRadius,
+    )) {
+      return _latestAccuratePosition!;
     }
 
+    if (_isFreshAccurateFix(
+      _AttendancePageState._prewarmedPosition,
+      _AttendancePageState._prewarmedAt,
+      targetLat: targetLat,
+      targetLng: targetLng,
+      targetRadius: targetRadius,
+    )) {
+      return _AttendancePageState._prewarmedPosition!;
+    }
+
+    _liveSettleTimer?.cancel();
+    _liveSettleTimer = null;
+    await _liveDialogSub?.cancel();
+    _liveDialogSub = null;
     await _webPositionSub?.cancel();
     _webPositionSub = null;
 
-    final webSettings = WebSettings(
-      accuracy: LocationAccuracy.best,
-      maximumAge: Duration.zero,
-    );
+    if (_activeGpsCompleter != null && !_activeGpsCompleter!.isCompleted) {
+      _activeGpsCompleter!.completeError(StateError('Location request superseded'));
+    }
+
+    final settings = _bestLocationSettings();
 
     final completer = Completer<Position>();
+    _activeGpsCompleter = completer;
     Position? bestPos;
-    Timer? settleTimer;
 
     void finish() {
-      settleTimer?.cancel();
-      settleTimer = null;
+      _liveSettleTimer?.cancel();
+      _liveSettleTimer = null;
       _webPositionSub?.cancel();
       _webPositionSub = null;
       if (!completer.isCompleted && bestPos != null) {
         completer.complete(bestPos!);
       }
+      if (identical(_activeGpsCompleter, completer)) {
+        _activeGpsCompleter = null;
+      }
     }
 
     try {
-      settleTimer = Timer(const Duration(seconds: 7), () {
+      _liveSettleTimer = Timer(_gpsSettleTimeout, () {
+        if (!mounted) {
+          _webPositionSub?.cancel();
+          _webPositionSub = null;
+          if (!completer.isCompleted) {
+            completer.completeError(StateError('Location verification cancelled'));
+          }
+          if (identical(_activeGpsCompleter, completer)) {
+            _activeGpsCompleter = null;
+          }
+          return;
+        }
         if (!completer.isCompleted) {
           if (bestPos != null) {
             finish();
           } else {
             _webPositionSub?.cancel();
             _webPositionSub = null;
-            Geolocator.getCurrentPosition(locationSettings: webSettings).then(
+            Geolocator.getCurrentPosition(locationSettings: settings)
+                .timeout(const Duration(seconds: 10))
+                .then(
               (pos) {
                 if (!completer.isCompleted) completer.complete(pos);
+                if (identical(_activeGpsCompleter, completer)) {
+                  _activeGpsCompleter = null;
+                }
               },
               onError: (Object err, StackTrace st) {
                 if (!completer.isCompleted) completer.completeError(err, st);
+                if (identical(_activeGpsCompleter, completer)) {
+                  _activeGpsCompleter = null;
+                }
               },
             );
           }
@@ -5389,9 +5532,16 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
       });
 
       _webPositionSub = Geolocator.getPositionStream(
-        locationSettings: webSettings,
+        locationSettings: settings,
       ).listen(
         (pos) {
+          if (!mounted) {
+            _liveSettleTimer?.cancel();
+            _liveSettleTimer = null;
+            _webPositionSub?.cancel();
+            _webPositionSub = null;
+            return;
+          }
           final isBetter = bestPos == null ||
               (pos.accuracy > 0 &&
                   (bestPos!.accuracy <= 0 || pos.accuracy < bestPos!.accuracy));
@@ -5417,12 +5567,14 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
           if ((accurateEnough && insideNow) ||
               (pos.accuracy > 0 && pos.accuracy <= 30)) {
             bestPos = pos;
+            _latestAccuratePosition = pos;
+            _latestAccurateAt = DateTime.now();
             finish();
           }
         },
         onError: (Object err, StackTrace st) {
-          settleTimer?.cancel();
-          settleTimer = null;
+          _liveSettleTimer?.cancel();
+          _liveSettleTimer = null;
           _webPositionSub?.cancel();
           _webPositionSub = null;
           if (!completer.isCompleted) {
@@ -5432,15 +5584,22 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
               completer.completeError(err, st);
             }
           }
+          if (identical(_activeGpsCompleter, completer)) {
+            _activeGpsCompleter = null;
+          }
         },
         cancelOnError: true,
       );
 
       return await completer.future;
     } catch (_) {
-      settleTimer?.cancel();
+      _liveSettleTimer?.cancel();
+      _liveSettleTimer = null;
       await _webPositionSub?.cancel();
       _webPositionSub = null;
+      if (identical(_activeGpsCompleter, completer)) {
+        _activeGpsCompleter = null;
+      }
       rethrow;
     }
   }
@@ -5453,6 +5612,18 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
   }
 
   Future<void> _refreshLocationGate() async {
+    final int requestId = ++_locationRequestId;
+    if (_activeGpsCompleter != null && !_activeGpsCompleter!.isCompleted) {
+      _activeGpsCompleter!.completeError(StateError('Location request superseded'));
+    }
+    _activeGpsCompleter = null;
+    _liveSettleTimer?.cancel();
+    _liveSettleTimer = null;
+    await _liveDialogSub?.cancel();
+    _liveDialogSub = null;
+    await _webPositionSub?.cancel();
+    _webPositionSub = null;
+    if (!mounted || requestId != _locationRequestId) return;
     setState(() {
       _isFetchingLocation = true;
       _withinAllowedRadius = null;
@@ -5461,6 +5632,7 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
     try {
       final emp = widget.currentEmployee;
       final settings = await widget.attendanceRepository.getAttendanceSettings();
+      if (!mounted || requestId != _locationRequestId) return;
       final bool isSite = emp.isDynamicEmployee && (emp.siteLatitude != 0 || emp.siteLongitude != 0);
 
       final AttendanceLocationItem? matchedLoc = !isSite && emp.workLocation.trim().isNotEmpty
@@ -5509,8 +5681,8 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
       }
 
       var accessStatus = await LocationPermissionHelper.checkLocationStatus();
+      if (!mounted || requestId != _locationRequestId) return;
       if (accessStatus == LocationAccessStatus.serviceDisabled) {
-        if (!mounted) return;
         setState(() {
           _isFetchingLocation = false;
           _withinAllowedRadius = false;
@@ -5523,6 +5695,7 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
       if (!kIsWeb) {
         if (accessStatus == LocationAccessStatus.denied) {
           accessStatus = await LocationPermissionHelper.requestLocationPermission();
+          if (!mounted || requestId != _locationRequestId) return;
         }
 
         if (accessStatus == LocationAccessStatus.serviceDisabled) {
@@ -5554,60 +5727,98 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
           _isFetchingLocation = false;
           _withinAllowedRadius = false;
           _locationAccessStatus = LocationAccessStatus.deniedForever;
-          _locationMessage = 'Location permission is permanently denied. Please allow location access in your device settings to check in.';
+          _locationMessage = kIsWeb
+              ? 'Location permission is blocked in your browser. Click the tune/lock icon next to the website URL → Location → Allow, then tap Retry Location.'
+              : 'Location permission is permanently denied. Please allow location access in your device settings to check in.';
         });
         return;
       }
 
       _locationAccessStatus = LocationAccessStatus.granted;
+
+      void applyPosition(Position position) {
+        if (!mounted || requestId != _locationRequestId) return;
+        final distance = Geolocator.distanceBetween(
+          targetLat,
+          targetLng,
+          position.latitude,
+          position.longitude,
+        );
+        final bool isAccuracyTooLow = position.accuracy > _maxAllowedGpsAccuracyMeters;
+        final withinRadius = !isAccuracyTooLow &&
+            ((targetLat == 0 && targetLng == 0) || distance <= targetRadius);
+        if (!isAccuracyTooLow) {
+          _latestAccuratePosition = position;
+          _latestAccurateAt = DateTime.now();
+        }
+        if (!mounted || requestId != _locationRequestId) return;
+        setState(() {
+          _isFetchingLocation = false;
+          _withinAllowedRadius = withinRadius;
+          if (withinRadius) {
+            _locationMessage = null;
+          } else {
+            final distanceStr = distance >= 1000
+                ? '${(distance / 1000).toStringAsFixed(1)} km'
+                : '${distance.round()} m';
+            final accuracyStr = position.accuracy > 0
+                ? ' • Accuracy: ±${position.accuracy.round()}m'
+                : '';
+            if (kIsWeb && isAccuracyTooLow) {
+              _locationMessage =
+                  'Browser is returning Approximate Location ($distanceStr away$accuracyStr) instead of Precise GPS. Enable "Use precise location" in Settings → Apps → Chrome → Permissions → Location (and reset site permission if needed), then tap refresh.';
+            } else {
+              _locationMessage = isSite
+                  ? 'You are not at your site location ($distanceStr away, allowed: ${targetRadius}m$accuracyStr). Please go to your site location.'
+                  : 'You are not at $locationDisplayName ($distanceStr away, allowed: ${targetRadius}m$accuracyStr). Please go to the assigned workplace location.';
+            }
+          }
+        });
+      }
+
       final position = await _acquireBestPosition(
         targetLat: targetLat,
         targetLng: targetLng,
         targetRadius: targetRadius,
       );
-      final distance = Geolocator.distanceBetween(
-        targetLat,
-        targetLng,
-        position.latitude,
-        position.longitude,
+      if (!mounted || requestId != _locationRequestId) return;
+      applyPosition(position);
+
+      // Keep listening live while the dialog is open so if GPS locks after
+      // the 30-second settle window, Check In unlocks automatically.
+      await _liveDialogSub?.cancel();
+      if (!mounted || requestId != _locationRequestId) return;
+      _liveDialogSub = Geolocator.getPositionStream(
+        locationSettings: _bestLocationSettings(),
+      ).listen(
+        (pos) {
+          if (!mounted || requestId != _locationRequestId) return;
+          if (pos.accuracy > 0 && pos.accuracy <= _maxAllowedGpsAccuracyMeters) {
+            applyPosition(pos);
+          }
+        },
+        onError: (_) {},
       );
-      final bool isAccuracyTooLow = position.accuracy > _maxAllowedGpsAccuracyMeters;
-      final withinRadius = !isAccuracyTooLow &&
-          ((targetLat == 0 && targetLng == 0) || distance <= targetRadius);
-      if (!mounted) return;
+    } on TimeoutException {
+      if (!mounted || requestId != _locationRequestId) return;
       setState(() {
         _isFetchingLocation = false;
-        _withinAllowedRadius = withinRadius;
-        if (withinRadius) {
-          _locationMessage = null;
-        } else {
-          final distanceStr = distance >= 1000
-              ? '${(distance / 1000).toStringAsFixed(1)} km'
-              : '${distance.round()} m';
-          final accuracyStr = position.accuracy > 0
-              ? ' • Accuracy: ±${position.accuracy.round()}m'
-              : '';
-          if (kIsWeb && isAccuracyTooLow) {
-            _locationMessage =
-                'Browser is returning Approximate Location ($distanceStr away$accuracyStr) instead of Precise GPS. Enable "Use precise location" in Settings → Apps → Chrome → Permissions → Location (and reset site permission if needed), then tap refresh.';
-          } else {
-            _locationMessage = isSite
-                ? 'You are not at your site location ($distanceStr away, allowed: ${targetRadius}m$accuracyStr). Please go to your site location.'
-                : 'You are not at $locationDisplayName ($distanceStr away, allowed: ${targetRadius}m$accuracyStr). Please go to the assigned workplace location.';
-          }
-        }
+        _withinAllowedRadius = false;
+        _locationMessage =
+            'Unable to fetch GPS location in time. Please ensure location access is enabled and tap Retry Location.';
       });
     } on PermissionDeniedException {
-      if (!mounted) return;
+      if (!mounted || requestId != _locationRequestId) return;
       setState(() {
         _isFetchingLocation = false;
         _withinAllowedRadius = false;
         _locationAccessStatus = LocationAccessStatus.deniedForever;
-        _locationMessage =
-            'Location permission was denied in the browser. Allow Precise Location for this site in Chrome settings and tap refresh.';
+        _locationMessage = kIsWeb
+            ? 'Location permission is blocked in your browser. Click the tune/lock icon next to the website URL → Location → Allow, then tap Retry Location.'
+            : 'Location permission was denied in the browser. Allow Precise Location for this site in Chrome settings and tap refresh.';
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestId != _locationRequestId) return;
       setState(() {
         _isFetchingLocation = false;
         _withinAllowedRadius = false;
@@ -5921,24 +6132,38 @@ class _AttendanceVerificationDialogState extends ConsumerState<AttendanceVerific
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   onPressed: () async {
-                    await LocationPermissionHelper.openLocationSettings();
+                    if (kIsWeb) {
+                      _refreshLocationGate();
+                    } else {
+                      await LocationPermissionHelper.openLocationSettings();
+                    }
                   },
-                  icon: const Icon(Icons.location_on_outlined, size: 16),
-                  label: const Text('Open Location Settings', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  icon: Icon(kIsWeb ? Icons.refresh : Icons.location_on_outlined, size: 16),
+                  label: Text(
+                    kIsWeb ? 'Retry Location' : 'Open Location Settings',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
                 ),
               ] else if (_locationAccessStatus == LocationAccessStatus.deniedForever) ...[
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF414A51),
-                    side: const BorderSide(color: Color(0xFF414A51)),
+                    foregroundColor: kIsWeb ? const Color(0xFF9CC70A) : const Color(0xFF414A51),
+                    side: BorderSide(color: kIsWeb ? const Color(0xFF9CC70A) : const Color(0xFF414A51)),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   onPressed: () async {
-                    await LocationPermissionHelper.openAppSettings();
+                    if (kIsWeb) {
+                      _refreshLocationGate();
+                    } else {
+                      await LocationPermissionHelper.openAppSettings();
+                    }
                   },
-                  icon: const Icon(Icons.settings_outlined, size: 16),
-                  label: const Text('Open App Settings', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  icon: Icon(kIsWeb ? Icons.refresh : Icons.settings_outlined, size: 16),
+                  label: Text(
+                    kIsWeb ? 'Retry Location' : 'Open App Settings',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
                 ),
               ] else if (_locationAccessStatus == LocationAccessStatus.denied) ...[
                 const SizedBox(height: 10),
