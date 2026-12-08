@@ -29,6 +29,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   final bool _isInMemory;
   final SetEmployeePasswordCallback? _onSetEmployeePassword;
   final List<Employee> _memoryEmployees = [];
+  final Map<String, int> _memorySequences = {};
 
   FirebaseEmployeeRepository({
     FirebaseFirestore? firestore,
@@ -58,6 +59,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
 
   CollectionReference<Map<String, dynamic>> get _employeesRef =>
       _firestore.collection('employees');
+
+  CollectionReference<Map<String, dynamic>> get _sequencesRef =>
+      _firestore.collection('employee_sequences');
 
   CollectionReference<Map<String, dynamic>> get _registrationLinksRef =>
       _firestore.collection('registration_links');
@@ -647,86 +651,227 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   Future<Employee> addEmployee(Employee employee) async {
     await _validateReportingManager(employee, isUpdate: false);
     var emp = employee;
-    final empIdUpper = emp.employeeId.trim().toUpperCase();
-    final digits = empIdUpper.replaceAll(RegExp(r'\D'), '');
+    final pendingPassword = employee.temporaryPassword.trim();
+    final requestedCode = emp.employeeId.trim().toUpperCase();
+    final digits = requestedCode.replaceAll(RegExp(r'\D'), '');
     final numVal = int.tryParse(digits) ?? 0;
     final isTimestampId = numVal >= 10000;
+    final needsAutoGenerate = requestedCode.isEmpty ||
+        requestedCode.startsWith('CAN-') ||
+        requestedCode.startsWith('PENDING_') ||
+        requestedCode.startsWith('REG-') ||
+        isTimestampId;
 
-    if (empIdUpper.isEmpty ||
-        empIdUpper.startsWith('CAN-') ||
-        empIdUpper.startsWith('PENDING_') ||
-        empIdUpper.startsWith('REG-') ||
-        isTimestampId) {
-      final orgPrefix = await _resolveOrgPrefix(emp.organizationName);
-      final newEmpId = await _generateNextEmployeeId(prefix: orgPrefix);
-      emp = emp.copyWith(employeeId: newEmpId);
-    }
     if (emp.status.isEmpty) {
       emp = emp.copyWith(status: 'Active');
     }
 
-    final pendingPassword = employee.temporaryPassword.trim();
-    final docId = emp.employeeId;
-    final permanentUid = emp.employeeUid.isNotEmpty ? emp.employeeUid : docId;
     final resolvedUuid = emp.employeeUuid.trim().isNotEmpty
         ? emp.employeeUuid.trim()
         : _generateUuidV4();
-    final resolvedCode = emp.employeeCode.trim().isNotEmpty
-        ? emp.employeeCode.trim()
-        : docId;
-    final resolvedOrgId = emp.organizationId.trim().isNotEmpty
-        ? emp.organizationId.trim()
-        : (isInMemory ? '' : await _resolveOrgId(emp.organizationName));
-    emp = emp.copyWith(
-      employeeUid: permanentUid,
-      employeeUuid: resolvedUuid,
-      employeeCode: resolvedCode,
-      organizationId: resolvedOrgId,
-      temporaryPassword: '',
-      passwordHash: '',
-      encryptedPassword: '',
-    );
-
-    if (emp.profileImageUrl.isNotEmpty && !isInMemory) {
-      final storageUrl = await _uploadEmployeePhotoToStorage(
-        docId,
-        emp.profileImageUrl,
-      );
-      emp = emp.copyWith(profileImageUrl: storageUrl);
-    }
 
     if (isInMemory) {
-      final assignedId = await _resolveUniqueSequenceId(
-        docId: docId,
-        requestedId: emp.id != 0 ? emp.id : null,
+      final targetPrefix = (!needsAutoGenerate && requestedCode.contains('-'))
+          ? requestedCode.split('-').first.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase()
+          : 'IGT';
+
+      final existingByCode = !needsAutoGenerate
+          ? _memoryEmployees
+              .where((e) => e.employeeId.trim().toUpperCase() == requestedCode)
+              .firstOrNull
+          : null;
+      final isCollision = existingByCode != null &&
+          existingByCode.emailAddress.trim().toLowerCase() !=
+              emp.emailAddress.trim().toLowerCase() &&
+          (existingByCode.employeeUuid.isEmpty ||
+              existingByCode.employeeUuid != resolvedUuid);
+
+      String finalCode;
+      if (!needsAutoGenerate && !isCollision) {
+        finalCode = requestedCode;
+        final currentLast = _memorySequences[targetPrefix] ??
+            _computeInMemoryMaxSequence(targetPrefix);
+        if (numVal > currentLast && numVal < 100000) {
+          _memorySequences[targetPrefix] = numVal;
+        }
+      } else {
+        int nextNum = (_memorySequences[targetPrefix] ??
+                _computeInMemoryMaxSequence(targetPrefix)) +
+            1;
+        String candidate = '$targetPrefix-${nextNum.toString().padLeft(4, '0')}';
+        while (_memoryEmployees.any(
+          (e) => e.employeeId.trim().toUpperCase() == candidate,
+        )) {
+          nextNum++;
+          candidate = '$targetPrefix-${nextNum.toString().padLeft(4, '0')}';
+        }
+        _memorySequences[targetPrefix] = nextNum;
+        finalCode = candidate;
+      }
+
+      final usedIds = <int>{};
+      for (final e in _memoryEmployees) {
+        if (e.id > 0 && e.id < 100000) usedIds.add(e.id);
+      }
+      int assignedId = emp.id != 0 && emp.id < 100000 && !usedIds.contains(emp.id)
+          ? emp.id
+          : resolveEmployeeIntegerId(finalCode, emp.id != 0 ? emp.id : null);
+      if (assignedId <= 0 || assignedId >= 100000 || usedIds.contains(assignedId)) {
+        int maxId = 0;
+        for (final id in usedIds) {
+          if (id > maxId) maxId = id;
+        }
+        assignedId = maxId + 1;
+      }
+
+      final saved = emp.copyWith(
+        id: assignedId,
+        employeeId: finalCode,
+        employeeCode: finalCode,
+        employeeUid: emp.employeeUid.isNotEmpty && !needsAutoGenerate && !isCollision
+            ? emp.employeeUid
+            : finalCode,
+        employeeUuid: resolvedUuid,
+        organizationId: emp.organizationId.trim(),
+        temporaryPassword: '',
+        passwordHash: '',
+        encryptedPassword: '',
       );
-      final saved = emp.copyWith(id: assignedId);
       _memoryEmployees.removeWhere(
         (e) => e.employeeId == saved.employeeId || e.id == assignedId,
       );
       _memoryEmployees.add(saved);
       if (pendingPassword.isNotEmpty && _onSetEmployeePassword != null) {
-        await _onSetEmployeePassword(employeeId: docId, password: pendingPassword);
+        await _onSetEmployeePassword(employeeId: finalCode, password: pendingPassword);
       }
       invalidateEmployeeCache();
       return saved;
     }
 
+    final orgInfo = await _resolveOrgInfo(
+      orgId: emp.organizationId,
+      orgName: emp.organizationName,
+    );
+    final resolvedOrgId = emp.organizationId.trim().isNotEmpty
+        ? emp.organizationId.trim()
+        : orgInfo.organizationId;
+    final targetPrefix = (!needsAutoGenerate && requestedCode.contains('-'))
+        ? requestedCode.split('-').first.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase()
+        : orgInfo.prefix;
+
+    final fallbackSeedMax = await _computeMaxSequenceForPrefix(targetPrefix);
     final assignedId = await _resolveUniqueSequenceId(
-      docId: docId,
+      docId: needsAutoGenerate ? targetPrefix : requestedCode,
       requestedId: emp.id != 0 ? emp.id : null,
     );
-    emp = emp.copyWith(id: assignedId);
 
-    final data = _employeeToFirestore(emp);
-    data['created_at'] = FieldValue.serverTimestamp();
+    final rawImage = emp.profileImageUrl.trim();
+    final hasDeferredUpload =
+        rawImage.isNotEmpty &&
+        !rawImage.startsWith('http://') &&
+        !rawImage.startsWith('https://');
+    final empForTx = emp.copyWith(
+      id: assignedId,
+      employeeUuid: resolvedUuid,
+      organizationId: resolvedOrgId,
+      profileImageUrl: hasDeferredUpload ? '' : rawImage,
+      temporaryPassword: '',
+      passwordHash: '',
+      encryptedPassword: '',
+    );
 
-    await _employeesRef.doc(docId).set(data, SetOptions(merge: true));
+    final savedWithoutPhoto = await _firestore.runTransaction<Employee>((transaction) async {
+      final seqRef = _sequencesRef.doc(targetPrefix);
+      final seqSnap = await transaction.get(seqRef);
+      int currentLast = (seqSnap.data()?['last_number'] as num?)?.toInt() ?? 0;
+      if (currentLast < fallbackSeedMax) {
+        currentLast = fallbackSeedMax;
+      }
+
+      bool useRequestedCode = false;
+      if (!needsAutoGenerate && requestedCode.isNotEmpty) {
+        final reqSnap = await transaction.get(_employeesRef.doc(requestedCode));
+        if (!reqSnap.exists) {
+          useRequestedCode = true;
+        } else {
+          final existingData = reqSnap.data() ?? const <String, dynamic>{};
+          final existingEmail =
+              (existingData['email_address'] as String? ?? '').trim().toLowerCase();
+          final existingUuid =
+              (existingData['employee_uuid'] as String? ?? '').trim();
+          final samePerson = (existingUuid.isNotEmpty && existingUuid == resolvedUuid) ||
+              (existingEmail.isNotEmpty &&
+                  existingEmail == empForTx.emailAddress.trim().toLowerCase());
+          useRequestedCode = samePerson;
+        }
+      }
+
+      late String finalCode;
+      late int nextLastNumber;
+
+      if (useRequestedCode) {
+        finalCode = requestedCode;
+        final isSamePrefix = requestedCode.startsWith('$targetPrefix-');
+        nextLastNumber = (isSamePrefix && numVal > currentLast && numVal < 100000)
+            ? numVal
+            : currentLast;
+      } else {
+        int candidateNum = currentLast + 1;
+        String candidateCode = '$targetPrefix-${candidateNum.toString().padLeft(4, '0')}';
+        for (int guard = 0; guard < 25; guard++) {
+          final existingSnap = await transaction.get(_employeesRef.doc(candidateCode));
+          if (!existingSnap.exists) break;
+          candidateNum++;
+          candidateCode = '$targetPrefix-${candidateNum.toString().padLeft(4, '0')}';
+        }
+        finalCode = candidateCode;
+        nextLastNumber = candidateNum;
+      }
+
+      final finalizedEmp = empForTx.copyWith(
+        employeeId: finalCode,
+        employeeCode: finalCode,
+        employeeUid: (empForTx.employeeUid.isNotEmpty && useRequestedCode)
+            ? empForTx.employeeUid
+            : finalCode,
+      );
+
+      final seqPayload = <String, dynamic>{
+        'prefix': targetPrefix,
+        'last_number': nextLastNumber,
+        'updated_at': FieldValue.serverTimestamp(),
+      };
+      if (resolvedOrgId.isNotEmpty) {
+        seqPayload['organization_ids'] = FieldValue.arrayUnion([resolvedOrgId]);
+      }
+      transaction.set(seqRef, seqPayload, SetOptions(merge: true));
+
+      final empData = _employeeToFirestore(finalizedEmp);
+      empData['created_at'] = FieldValue.serverTimestamp();
+      transaction.set(_employeesRef.doc(finalCode), empData, SetOptions(merge: true));
+
+      return finalizedEmp;
+    });
+
+    var saved = savedWithoutPhoto;
+    if (hasDeferredUpload) {
+      final storageUrl = await _uploadEmployeePhotoToStorage(
+        saved.employeeId,
+        rawImage,
+      );
+      if (storageUrl.isNotEmpty) {
+        saved = saved.copyWith(profileImageUrl: storageUrl);
+        await _employeesRef.doc(saved.employeeId).set({
+          'profile_image_url': storageUrl,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    }
 
     if (pendingPassword.isNotEmpty) {
       final savedOnServer = _onSetEmployeePassword != null &&
           await _onSetEmployeePassword(
-            employeeId: docId,
+            employeeId: saved.employeeId,
             password: pendingPassword,
           );
       if (!savedOnServer) {
@@ -736,7 +881,6 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       }
     }
 
-    final saved = emp;
     _memoryEmployees.removeWhere(
       (e) => e.employeeId == saved.employeeId || e.id == assignedId,
     );
@@ -2147,8 +2291,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       if (existing != null && existing.employeeId.isNotEmpty && !existing.employeeId.startsWith('CAN-')) {
         empId = existing.employeeId;
       } else {
-        final orgPrefix = await _resolveOrgPrefix(employeeData.organizationName);
-        empId = await _generateNextEmployeeId(prefix: orgPrefix);
+        // Leave empId empty so addEmployee's Firestore transaction allocates
+        // the next organisation-specific sequence code atomically.
+        empId = '';
       }
     } else {
       final prefixPart = empId.contains('-')
@@ -2271,71 +2416,109 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     return maxId + 1;
   }
 
-  /// Resolves the organization's document ID from Firestore by organization name.
-  Future<String> _resolveOrgId([String? orgName]) async {
-    if (isInMemory) return '';
+  /// Resolves both organization ID and normalized employee ID prefix from Firestore.
+  Future<({String organizationId, String prefix})> _resolveOrgInfo({
+    String? orgId,
+    String? orgName,
+  }) async {
+    if (isInMemory) {
+      return (organizationId: orgId?.trim() ?? '', prefix: 'IGT');
+    }
     try {
-      Query<Map<String, dynamic>> query = _firestore.collection('organizations');
-      if (orgName != null && orgName.trim().isNotEmpty) {
-        query = query.where('name', isEqualTo: orgName.trim());
-      } else {
-        return '';
+      ({String organizationId, String prefix}) extractInfo(
+        String docId,
+        Map<String, dynamic> data,
+      ) {
+        final rawPrefix =
+            (data['employee_prefix'] ?? data['employeePrefix'])?.toString().trim() ?? '';
+        final cleanPrefix =
+            rawPrefix.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+        return (
+          organizationId: docId.trim(),
+          prefix: cleanPrefix.isNotEmpty ? cleanPrefix : 'IGT',
+        );
       }
-      final snap = await query.limit(1).get();
-      if (snap.docs.isNotEmpty) {
-        return snap.docs.first.id.trim();
+
+      final cleanOrgId = orgId?.trim() ?? '';
+      if (cleanOrgId.isNotEmpty) {
+        final byId = await _firestore.collection('organizations').doc(cleanOrgId).get();
+        if (byId.exists && byId.data() != null) {
+          return extractInfo(byId.id, byId.data()!);
+        }
+      }
+
+      final cleanName = orgName?.trim() ?? '';
+      if (cleanName.isNotEmpty) {
+        final exactSnap = await _firestore
+            .collection('organizations')
+            .where('name', isEqualTo: cleanName)
+            .limit(1)
+            .get();
+        if (exactSnap.docs.isNotEmpty) {
+          return extractInfo(exactSnap.docs.first.id, exactSnap.docs.first.data());
+        }
+
+        // Case-insensitive fallback if organization_name casing differs
+        final allOrgsSnap = await _firestore.collection('organizations').limit(50).get();
+        final targetLower = cleanName.toLowerCase();
+        for (final doc in allOrgsSnap.docs) {
+          final data = doc.data();
+          final dbName = (data['name'] ?? data['organization_name'] ?? '')
+              .toString()
+              .trim()
+              .toLowerCase();
+          if (dbName == targetLower) {
+            return extractInfo(doc.id, data);
+          }
+        }
+      } else {
+        final snap = await _firestore.collection('organizations').limit(1).get();
+        if (snap.docs.isNotEmpty) {
+          return extractInfo(snap.docs.first.id, snap.docs.first.data());
+        }
       }
     } catch (_) {}
-    return '';
+    return (organizationId: '', prefix: 'IGT');
+  }
+
+  /// Resolves the organization's document ID from Firestore by organization name.
+  Future<String> _resolveOrgId([String? orgName]) async {
+    if (orgName == null || orgName.trim().isEmpty) return '';
+    final info = await _resolveOrgInfo(orgName: orgName);
+    return info.organizationId;
   }
 
   /// Resolves the organization's dynamic employee ID prefix from Firestore (e.g. "IGT", "ABC").
   Future<String> _resolveOrgPrefix([String? orgName]) async {
-    try {
-      Query<Map<String, dynamic>> query = _firestore.collection('organizations');
-      if (orgName != null && orgName.trim().isNotEmpty) {
-        query = query.where('name', isEqualTo: orgName.trim());
-      }
-      final snap = await query.limit(1).get();
-      if (snap.docs.isNotEmpty) {
-        final p = (snap.docs.first.data()['employee_prefix'] ??
-                snap.docs.first.data()['employeePrefix'])
-            ?.toString()
-            .trim();
-        if (p != null && p.isNotEmpty) {
-          return p.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
-        }
-      }
-    } catch (_) {}
-    return 'IGT';
+    final info = await _resolveOrgInfo(orgName: orgName);
+    return info.prefix;
   }
 
-  /// Generates the next sequential employee ID for active employees based on the given prefix.
-  Future<String> _generateNextEmployeeId({String? prefix}) async {
-    final cleanPrefix = (prefix != null && prefix.trim().isNotEmpty)
-        ? prefix.trim().replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase()
-        : await _resolveOrgPrefix();
+  int _computeInMemoryMaxSequence(String cleanPrefix) {
     final searchPrefix = '$cleanPrefix-';
-
-    if (isInMemory) {
-      int maxNum = 0;
-      for (final emp in _memoryEmployees) {
-        if (emp.emailAddress.toLowerCase() == 'rahul.sharma@igreen.com' ||
-            emp.employeeId == 'EMP-1001') {
-          continue;
-        }
-        final code = emp.employeeId.trim().toUpperCase();
-        if (!code.startsWith(searchPrefix) && !code.startsWith(cleanPrefix)) continue;
-        final numPart = code.replaceAll(RegExp(r'[^0-9]'), '');
-        if (numPart.isNotEmpty) {
-          final val = int.tryParse(numPart) ?? 0;
-          if (val > 0 && val < 100000 && val > maxNum) {
-            maxNum = val;
-          }
+    int maxNum = 0;
+    for (final emp in _memoryEmployees) {
+      if (emp.emailAddress.toLowerCase() == 'rahul.sharma@igreen.com' ||
+          emp.employeeId == 'EMP-1001') {
+        continue;
+      }
+      final code = emp.employeeId.trim().toUpperCase();
+      if (!code.startsWith(searchPrefix) && !code.startsWith(cleanPrefix)) continue;
+      final numPart = code.replaceAll(RegExp(r'[^0-9]'), '');
+      if (numPart.isNotEmpty) {
+        final val = int.tryParse(numPart) ?? 0;
+        if (val > 0 && val < 100000 && val > maxNum) {
+          maxNum = val;
         }
       }
-      final nextNum = maxNum + 1;
-      return '$cleanPrefix-${nextNum.toString().padLeft(4, '0')}';
+    }
+    return maxNum;
+  }
+
+  Future<int> _computeMaxSequenceForPrefix(String cleanPrefix) async {
+    final searchPrefix = '$cleanPrefix-';
+    if (isInMemory) {
+      return _computeInMemoryMaxSequence(cleanPrefix);
     }
 
     final snapshot = await _safeGetQuery(_employeesRef);
@@ -2343,7 +2526,7 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     for (final doc in snapshot.docs) {
       final data = doc.data();
       final email = ((data['email_address'] ?? data['emailAddress']) as String? ?? '').toLowerCase();
-      final code = ((data['employee_id'] ?? data['employeeId']) as String?) ?? doc.id;
+      final code = ((data['employee_code'] ?? data['employee_id'] ?? data['employeeId']) as String?) ?? doc.id;
       if (email == 'rahul.sharma@igreen.com' || code == 'EMP-1001') {
         continue;
       }
@@ -2352,12 +2535,41 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       final numPart = codeUpper.replaceAll(RegExp(r'[^0-9]'), '');
       if (numPart.isNotEmpty) {
         final val = int.tryParse(numPart) ?? 0;
-        // Ignore timestamp numbers or outliers >= 100000 so the sequence is never corrupted
-        if (val > 0 && val < 100000) {
-          if (val > maxNum) maxNum = val;
+        if (val > 0 && val < 100000 && val > maxNum) {
+          maxNum = val;
         }
       }
     }
+    return maxNum;
+  }
+
+  /// Read-only preview of the next sequential employee ID for UI forms.
+  /// Actual sequence increment and reservation happen atomically in `addEmployee`.
+  Future<String> _generateNextEmployeeId({String? prefix}) async {
+    final cleanPrefix = (prefix != null && prefix.trim().isNotEmpty)
+        ? prefix.trim().replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase()
+        : await _resolveOrgPrefix();
+
+    if (isInMemory) {
+      final seqVal = _memorySequences[cleanPrefix] ?? 0;
+      final scanMax = await _computeMaxSequenceForPrefix(cleanPrefix);
+      final nextNum = (seqVal > scanMax ? seqVal : scanMax) + 1;
+      return '$cleanPrefix-${nextNum.toString().padLeft(4, '0')}';
+    }
+
+    int seqVal = 0;
+    try {
+      final seqSnap = await _sequencesRef.doc(cleanPrefix).get();
+      if (seqSnap.exists && seqSnap.data() != null) {
+        seqVal = (seqSnap.data()!['last_number'] as num?)?.toInt() ?? 0;
+      }
+    } catch (_) {}
+
+    if (seqVal > 0) {
+      return '$cleanPrefix-${(seqVal + 1).toString().padLeft(4, '0')}';
+    }
+
+    final maxNum = await _computeMaxSequenceForPrefix(cleanPrefix);
     final nextNum = maxNum + 1;
     return '$cleanPrefix-${nextNum.toString().padLeft(4, '0')}';
   }
