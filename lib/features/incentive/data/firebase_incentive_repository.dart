@@ -240,32 +240,37 @@ class FirebaseIncentiveRepository implements IncentiveRepository {
     final all = await getAllRequests();
     final targetUuid = (employeeUuid ?? '').trim();
     final normEmpName = employeeName?.trim().toLowerCase() ?? '';
-    final normEmpCode = employeeCode?.trim().toLowerCase().replaceAll('-', '') ?? '';
+    final normEmpCode = employeeCode?.trim().toLowerCase().replaceAll('-', '').replaceAll(' ', '') ?? '';
+    final targetPrefix = (employeeCode ?? '').trim().toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
 
     return all.where((req) {
       if (req.status.trim().toLowerCase() != 'approved') return false;
 
       if (targetUuid.isNotEmpty && req.employeeUuid.isNotEmpty) {
-        if (req.employeeUuid != targetUuid) return false;
+        return req.employeeUuid == targetUuid;
       }
 
       final reqName = req.employeeName.trim().toLowerCase();
-      final reqCode = reqName.replaceAll('-', '');
+      final reqNameAsCode = reqName.replaceAll('-', '').replaceAll(' ', '');
+      final reqCodeClean = req.employeeCode.trim().toLowerCase().replaceAll('-', '').replaceAll(' ', '');
+      final reqPrefix = req.employeeCode.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
 
       bool matchesEmp = false;
-      if (targetUuid.isNotEmpty && req.employeeUuid == targetUuid) {
-        matchesEmp = true;
-      } else if (normEmpCode.isNotEmpty &&
-          req.employeeCode.isNotEmpty &&
-          req.employeeCode.trim().toLowerCase().replaceAll('-', '') == normEmpCode) {
-        matchesEmp = true;
+      if (normEmpCode.isNotEmpty && reqCodeClean.isNotEmpty) {
+        if (reqCodeClean == normEmpCode) {
+          matchesEmp = true;
+        } else if (targetPrefix.isNotEmpty && reqPrefix.isNotEmpty && targetPrefix != reqPrefix) {
+          matchesEmp = false;
+        } else {
+          final tDigits = normEmpCode.replaceAll(RegExp(r'\D'), '');
+          final rDigits = reqCodeClean.replaceAll(RegExp(r'\D'), '');
+          matchesEmp = tDigits.isNotEmpty && tDigits == rDigits;
+        }
       } else if (employeeId != null && req.employeeId != null && req.employeeId == employeeId) {
         matchesEmp = true;
       } else if (normEmpName.isNotEmpty && reqName == normEmpName) {
         matchesEmp = true;
-      } else if (normEmpCode.isNotEmpty && (reqCode == normEmpCode || reqName.contains(normEmpCode))) {
-        matchesEmp = true;
-      } else if (normEmpName.isNotEmpty && (reqName.contains(normEmpName) || normEmpName.contains(reqName))) {
+      } else if (normEmpCode.isNotEmpty && reqNameAsCode == normEmpCode) {
         matchesEmp = true;
       }
 

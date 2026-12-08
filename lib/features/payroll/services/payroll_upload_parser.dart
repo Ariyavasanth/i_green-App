@@ -175,17 +175,24 @@ class PayrollUploadParser {
       seenEmployeeIds.add(normalizedEmpId);
 
       // Check matching against allowed employees (currently filtered organisation & department)
-      final rawDigits = empIdRaw.replaceAll(RegExp(r'\D'), '');
+      final rawTrimmed = empIdRaw.trim();
+      final rawDigits = rawTrimmed.replaceAll(RegExp(r'\D'), '');
+      final rawPrefix = rawTrimmed.toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
       final matchedEmp = allowedEmployees.where((e) {
         final idStr = e.id.toString();
-        final codeStr = e.employeeId.trim().toLowerCase().replaceAll('-', '').replaceAll(' ', '');
+        final empCodeLower = e.employeeId.trim().toLowerCase();
+        final codeStr = empCodeLower.replaceAll('-', '').replaceAll(' ', '');
         final empIdWithPrefix = 'emp${e.id}'.toLowerCase();
         final empDigits = e.employeeId.replaceAll(RegExp(r'\D'), '');
+        final empPrefix = e.employeeId.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
 
-        if (idStr == empIdRaw) return true;
+        if (idStr == rawTrimmed) return true;
         if (codeStr == normalizedEmpId) return true;
-        if (empIdWithPrefix == normalizedEmpId) return true;
-        if (e.employeeId.trim().toLowerCase() == empIdRaw.toLowerCase()) return true;
+        if (empCodeLower == rawTrimmed.toLowerCase()) return true;
+        if (empIdWithPrefix == normalizedEmpId && (empPrefix.isEmpty || empPrefix == 'EMP')) return true;
+        if (rawPrefix.isNotEmpty && empPrefix.isNotEmpty && rawPrefix != empPrefix) {
+          return false;
+        }
         if (rawDigits.isNotEmpty && rawDigits == empDigits) return true;
         if (rawDigits.isNotEmpty && int.tryParse(rawDigits) == e.id) return true;
         return false;

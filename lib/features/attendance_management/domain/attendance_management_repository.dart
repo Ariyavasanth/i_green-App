@@ -4,12 +4,16 @@ import 'attendance_management_stats.dart';
 abstract class AttendanceManagementRepository {
   Future<List<AttendanceRecord>> getAllAttendanceRecords({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? monthYear,
     String? statusFilter,
   });
 
   Stream<List<AttendanceRecord>> watchAllAttendanceRecords({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? monthYear,
     String? statusFilter,
   });
@@ -20,7 +24,12 @@ abstract class AttendanceManagementRepository {
 
   Future<void> saveOrOverrideAttendance(AttendanceRecord record);
 
-  Future<void> deleteAttendanceRecord(int employeeId, String date);
+  Future<void> deleteAttendanceRecord(
+    int employeeId,
+    String date, {
+    String? employeeUuid,
+    String? employeeCode,
+  });
 
   Future<List<Map<String, dynamic>>> getAuditAttempts({int? employeeId, int limit = 100});
 

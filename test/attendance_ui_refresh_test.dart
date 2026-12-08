@@ -72,6 +72,8 @@ class MockAttendanceManagementRepository implements AttendanceManagementReposito
   @override
   Stream<List<AttendanceRecord>> watchAllAttendanceRecords({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? monthYear,
     String? statusFilter,
   }) {
@@ -95,6 +97,8 @@ class MockAttendanceManagementRepository implements AttendanceManagementReposito
   @override
   Future<List<AttendanceRecord>> getAllAttendanceRecords({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? monthYear,
     String? statusFilter,
   }) async {
@@ -120,7 +124,12 @@ class MockAttendanceManagementRepository implements AttendanceManagementReposito
   }
 
   @override
-  Future<void> deleteAttendanceRecord(int employeeId, String date) async {
+  Future<void> deleteAttendanceRecord(
+    int employeeId,
+    String date, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
     _storage.remove('${employeeId}_$date');
     _recordsController.add(_storage.values.toList());
   }

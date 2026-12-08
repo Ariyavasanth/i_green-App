@@ -123,6 +123,46 @@ class FirebasePermissionRepository implements PermissionRepository {
     );
   }
 
+  bool _matchesPermissionTarget(
+    PermissionRequest req, {
+    int? employeeId,
+    String targetUuid = '',
+    String targetCode = '',
+    int? docEmpIdNum,
+    dynamic docRawEmpId,
+  }) {
+    final reqUuid = req.employeeUuid.trim();
+    if (targetUuid.isNotEmpty && reqUuid.isNotEmpty) {
+      return reqUuid == targetUuid;
+    }
+
+    final reqCode = req.employeeCode.trim().toUpperCase();
+    if (targetCode.isNotEmpty && reqCode.isNotEmpty) {
+      if (reqCode == targetCode) return true;
+      final tPrefix = targetCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      final rPrefix = reqCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      if (tPrefix.isNotEmpty && rPrefix.isNotEmpty && tPrefix != rPrefix) {
+        return false;
+      }
+      final tDigits = targetCode.replaceAll(RegExp(r'\D'), '');
+      final rDigits = reqCode.replaceAll(RegExp(r'\D'), '');
+      return tDigits.isNotEmpty && tDigits == rDigits;
+    }
+
+    if (employeeId != null && employeeId != 0) {
+      return req.employeeId == employeeId ||
+          (docEmpIdNum != null && docEmpIdNum == employeeId) ||
+          (docRawEmpId != null && docRawEmpId.toString() == employeeId.toString());
+    }
+
+    // Never match arbitrary docs if a canonical UUID or code filter was supplied
+    // without an explicit match or positive integer ID fallback.
+    if (targetUuid.isNotEmpty || targetCode.isNotEmpty) {
+      return false;
+    }
+    return true;
+  }
+
   @override
   Future<List<PermissionRequest>> getEmployeeRequests(
     int employeeId, {
@@ -146,24 +186,14 @@ class FirebasePermissionRepository implements PermissionRepository {
             ? docEmpIdRaw
             : (int.tryParse(docEmpIdRaw?.toString() ?? '') ?? 0);
 
-        if (targetUuid.isNotEmpty && req.employeeUuid.isNotEmpty) {
-          if (req.employeeUuid == targetUuid) {
-            list.add(req);
-          }
-          continue;
-        }
-        if (targetCode.isNotEmpty && req.employeeCode.isNotEmpty) {
-          if (req.employeeCode.trim().toUpperCase() != targetCode) {
-            continue;
-          }
-        }
-
-        final isMatch = employeeId == 0 ||
-            req.employeeId == employeeId ||
-            docEmpIdNum == employeeId ||
-            data['employee_id']?.toString() == employeeId.toString();
-
-        if (isMatch) {
+        if (_matchesPermissionTarget(
+          req,
+          employeeId: employeeId,
+          targetUuid: targetUuid,
+          targetCode: targetCode,
+          docEmpIdNum: docEmpIdNum,
+          docRawEmpId: docEmpIdRaw,
+        )) {
           list.add(req);
         }
       }
@@ -278,23 +308,15 @@ class FirebasePermissionRepository implements PermissionRepository {
 
       final targetUuid = (employeeUuid ?? '').trim();
       final targetCode = (employeeCode ?? '').trim().toUpperCase();
-      if (targetUuid.isNotEmpty) {
-        list = list.where((r) {
-          if (r.employeeUuid.isNotEmpty) return r.employeeUuid == targetUuid;
-          if (targetCode.isNotEmpty && r.employeeCode.isNotEmpty) {
-            return r.employeeCode.trim().toUpperCase() == targetCode;
-          }
-          return employeeId == null || r.employeeId == employeeId;
-        }).toList();
-      } else if (targetCode.isNotEmpty) {
-        list = list.where((r) {
-          if (r.employeeCode.isNotEmpty) {
-            return r.employeeCode.trim().toUpperCase() == targetCode;
-          }
-          return employeeId == null || r.employeeId == employeeId;
-        }).toList();
-      } else if (employeeId != null) {
-        list = list.where((r) => r.employeeId == employeeId).toList();
+      if (targetUuid.isNotEmpty || targetCode.isNotEmpty || employeeId != null) {
+        list = list
+            .where((r) => _matchesPermissionTarget(
+                  r,
+                  employeeId: employeeId,
+                  targetUuid: targetUuid,
+                  targetCode: targetCode,
+                ))
+            .toList();
       }
       if (department != null && department.isNotEmpty && department != 'All Departments') {
         list = list.where((r) => r.department == department).toList();

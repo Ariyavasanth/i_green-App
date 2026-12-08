@@ -87,7 +87,10 @@ class FirebaseLoanRepository implements LoanRepository {
       for (final doc in snap.docs) {
         final d = doc.data();
         final docUuid = (d['employee_uuid'] ?? '').toString().trim();
-        final docCode = (d['employee_custom_id'] ?? d['employee_code'] ?? '').toString().trim().toUpperCase();
+        final code1 = (d['employee_code'] ?? '').toString().trim().toUpperCase();
+        final docCode = code1.isNotEmpty
+            ? code1
+            : (d['employee_custom_id'] ?? '').toString().trim().toUpperCase();
         if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
           continue;
         }

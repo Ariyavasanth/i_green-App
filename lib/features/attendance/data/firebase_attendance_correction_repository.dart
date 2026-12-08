@@ -16,9 +16,41 @@ class FirebaseAttendanceCorrectionRepository implements AttendanceCorrectionRepo
   CollectionReference<Map<String, dynamic>> get _attemptsRef =>
       _firestore.collection('attendance_attempts');
 
+  bool _matchesCorrectionTarget(
+    Map<String, dynamic> data,
+    AttendanceCorrectionRequest request,
+  ) {
+    final reqUuid = request.employeeUuid.trim();
+    final docUuid = (data['employee_uuid'] ?? '').toString().trim();
+    if (reqUuid.isNotEmpty && docUuid.isNotEmpty) {
+      return reqUuid == docUuid;
+    }
+
+    final reqCode = request.employeeCode.trim().toUpperCase();
+    final docCode = (data['employee_code'] ?? '').toString().trim().toUpperCase();
+    if (reqCode.isNotEmpty && docCode.isNotEmpty) {
+      if (reqCode == docCode) return true;
+      final reqPrefix = reqCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      final docPrefix = docCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      if (reqPrefix.isNotEmpty && docPrefix.isNotEmpty && reqPrefix != docPrefix) {
+        return false;
+      }
+      final reqDigits = reqCode.replaceAll(RegExp(r'\D'), '');
+      final docDigits = docCode.replaceAll(RegExp(r'\D'), '');
+      return reqDigits.isNotEmpty && reqDigits == docDigits;
+    }
+    return true;
+  }
+
   @override
   Future<void> submitRequest(AttendanceCorrectionRequest request) async {
-    final docId = '${request.employeeId}_${request.date.replaceAll('-', '')}_correction';
+    final normDate = request.date.replaceAll('-', '');
+    final identityKey = request.employeeUuid.trim().isNotEmpty
+        ? request.employeeUuid.trim()
+        : (request.employeeCode.trim().isNotEmpty
+            ? request.employeeCode.trim().toUpperCase()
+            : request.employeeId.toString());
+    final docId = '${identityKey}_${normDate}_correction';
     await _requestsRef.doc(docId).set(request.toMap(), SetOptions(merge: true));
   }
 
@@ -51,43 +83,47 @@ class FirebaseAttendanceCorrectionRepository implements AttendanceCorrectionRepo
     String? reviewedBy,
   }) async {
     final normDate = request.date.replaceAll('-', '');
-    final empCode = request.employeeCode.isNotEmpty ? request.employeeCode : request.employeeId.toString();
+    final empCode = request.employeeCode.trim().isNotEmpty
+        ? request.employeeCode.trim().toUpperCase()
+        : request.employeeId.toString();
 
-    // 1. Locate Attendance Record doc
+    // 1. Locate Attendance Record doc (canonical UUID -> employee_code -> safe legacy)
     DocumentSnapshot<Map<String, dynamic>>? recordSnap;
-    final primaryDoc = await _recordsRef.doc('${request.employeeId}_$normDate').get();
-    if (primaryDoc.exists) {
-      recordSnap = primaryDoc;
-    } else {
-      final codeDoc = await _recordsRef.doc('${empCode}_$normDate').get();
-      if (codeDoc.exists) {
-        recordSnap = codeDoc;
-      } else {
-        // Prefer canonical employee_uuid query, then fall back to employee_id
-        if (request.employeeUuid.isNotEmpty) {
-          final uuidSnap = await _recordsRef
-              .where('employee_uuid', isEqualTo: request.employeeUuid)
-              .get();
-          for (final d in uuidSnap.docs) {
-            final dDate = (d.data()['date'] ?? '').toString();
-            if (dDate.replaceAll('-', '') == normDate || dDate == request.date) {
-              recordSnap = d;
-              break;
-            }
-          }
+    if (request.employeeUuid.trim().isNotEmpty) {
+      final uuidSnap = await _recordsRef
+          .where('employee_uuid', isEqualTo: request.employeeUuid.trim())
+          .get();
+      for (final d in uuidSnap.docs) {
+        final dDate = (d.data()['date'] ?? '').toString();
+        if (dDate.replaceAll('-', '') == normDate || dDate == request.date) {
+          recordSnap = d;
+          break;
         }
-        if (recordSnap == null) {
-          final querySnap = await _recordsRef
-              .where('employee_id', isEqualTo: request.employeeId)
-              .get();
-          for (final d in querySnap.docs) {
-            final dData = d.data();
-            final dDate = (dData['date'] ?? '').toString();
-            if (dDate.replaceAll('-', '') == normDate || dDate == request.date) {
-              recordSnap = d;
-              break;
-            }
-          }
+      }
+    }
+    if (recordSnap == null && request.employeeCode.trim().isNotEmpty) {
+      final codeDoc = await _recordsRef.doc('${empCode}_$normDate').get();
+      if (codeDoc.exists && _matchesCorrectionTarget(codeDoc.data() ?? const {}, request)) {
+        recordSnap = codeDoc;
+      }
+    }
+    if (recordSnap == null) {
+      final legacyDoc = await _recordsRef.doc('${request.employeeId}_$normDate').get();
+      if (legacyDoc.exists && _matchesCorrectionTarget(legacyDoc.data() ?? const {}, request)) {
+        recordSnap = legacyDoc;
+      }
+    }
+    if (recordSnap == null) {
+      final querySnap = await _recordsRef
+          .where('employee_id', isEqualTo: request.employeeId)
+          .get();
+      for (final d in querySnap.docs) {
+        final dData = d.data();
+        if (!_matchesCorrectionTarget(dData, request)) continue;
+        final dDate = (dData['date'] ?? '').toString();
+        if (dDate.replaceAll('-', '') == normDate || dDate == request.date) {
+          recordSnap = d;
+          break;
         }
       }
     }
@@ -176,21 +212,28 @@ class FirebaseAttendanceCorrectionRepository implements AttendanceCorrectionRepo
       // Write to primary record reference
       await recordSnap.reference.set(mapToSave, SetOptions(merge: true));
 
-      // Dual-write: Ensure numeric ID document is updated
-      await _recordsRef
-          .doc('${request.employeeId}_$normDate')
-          .set(mapToSave, SetOptions(merge: true));
-
-      // Dual-write: Ensure code-keyed document is updated
-      if (empCode.isNotEmpty) {
+      // Keep code-keyed alias synced when it belongs to the same employee
+      if (request.employeeCode.trim().isNotEmpty &&
+          recordSnap.reference.id != '${empCode}_$normDate') {
         await _recordsRef
             .doc('${empCode}_$normDate')
             .set(mapToSave, SetOptions(merge: true));
       }
-      if (currentRecord.employeeCode.isNotEmpty && currentRecord.employeeCode != empCode) {
+      if (currentRecord.employeeCode.trim().isNotEmpty &&
+          currentRecord.employeeCode.trim().toUpperCase() != empCode &&
+          recordSnap.reference.id != '${currentRecord.employeeCode.trim().toUpperCase()}_$normDate') {
         await _recordsRef
-            .doc('${currentRecord.employeeCode}_$normDate')
+            .doc('${currentRecord.employeeCode.trim().toUpperCase()}_$normDate')
             .set(mapToSave, SetOptions(merge: true));
+      }
+
+      // Only update legacy numeric doc if it ALREADY belongs to this employee
+      final legacyRef = _recordsRef.doc('${request.employeeId}_$normDate');
+      if (recordSnap.reference.id != legacyRef.id) {
+        final legacySnap = await legacyRef.get();
+        if (legacySnap.exists && _matchesCorrectionTarget(legacySnap.data() ?? const {}, request)) {
+          await legacyRef.set(mapToSave, SetOptions(merge: true));
+        }
       }
 
       // Write audit log to attendance_attempts

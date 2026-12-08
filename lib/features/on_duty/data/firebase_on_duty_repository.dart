@@ -47,6 +47,57 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
     return '';
   }
 
+  bool _matchesOdTarget(
+    OnDutyAssignment item, {
+    int? employeeId,
+    String? employeeUuid,
+    String? employeeUid,
+    String? employeeCode,
+  }) {
+    final targetUuid = (employeeUuid ?? '').trim();
+    final targetUid = (employeeUid ?? '').trim();
+    final targetCode = (employeeCode ?? '').trim().toUpperCase();
+
+    final itemUuid = item.employeeUuid.trim();
+    if (targetUuid.isNotEmpty && itemUuid.isNotEmpty) {
+      return itemUuid == targetUuid;
+    }
+
+    final itemUid = (item.employeeUid ?? '').trim();
+    final itemCode = (item.employeeCode ?? '').trim().toUpperCase();
+
+    if (targetUid.isNotEmpty) {
+      if (itemUid.isNotEmpty) return itemUid == targetUid;
+      if (itemCode.isNotEmpty) return itemCode == targetUid.toUpperCase();
+    }
+
+    if (targetCode.isNotEmpty && itemCode.isNotEmpty) {
+      if (itemCode == targetCode) return true;
+      final tPrefix = targetCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      final iPrefix = itemCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      if (tPrefix.isNotEmpty && iPrefix.isNotEmpty && tPrefix != iPrefix) {
+        return false;
+      }
+      final tDigits = targetCode.replaceAll(RegExp(r'\D'), '');
+      final iDigits = itemCode.replaceAll(RegExp(r'\D'), '');
+      return tDigits.isNotEmpty && tDigits == iDigits;
+    }
+
+    if (targetCode.isNotEmpty && itemUid.isNotEmpty && targetUid.isEmpty) {
+      if (itemUid.toUpperCase() == targetCode) return true;
+    }
+
+    if (employeeId != null && employeeId != 0) {
+      return item.employeeId == employeeId;
+    }
+
+    // Never match empty-UUID docs arbitrarily when a specific UUID/UID/code filter was requested
+    if (targetUuid.isNotEmpty || targetUid.isNotEmpty || targetCode.isNotEmpty) {
+      return false;
+    }
+    return true;
+  }
+
   @override
   Future<List<OnDutyAssignment>> getAssignmentsForEmployee({
     required int employeeId,
@@ -55,21 +106,18 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
     String? date,
   }) async {
     try {
-      final targetUuid = (employeeUuid ?? '').trim();
-      final targetCode = (employeeCode ?? '').trim().toUpperCase();
       final snapshot = await _collection.get();
       final items = snapshot.docs
           .map((doc) => OnDutyAssignment.fromMap({...doc.data(), 'id': int.tryParse(doc.id) ?? doc.data()['id'] ?? 0}))
           .where((item) {
             final matchesDate = date == null || date.isEmpty || item.date == date;
             if (!matchesDate) return false;
-            if (targetUuid.isNotEmpty && item.employeeUuid.isNotEmpty) {
-              return item.employeeUuid == targetUuid;
-            }
-            if (targetCode.isNotEmpty && (item.employeeCode ?? '').trim().isNotEmpty) {
-              return item.employeeCode!.trim().toUpperCase() == targetCode;
-            }
-            return item.employeeId == employeeId || employeeId == 0;
+            return _matchesOdTarget(
+              item,
+              employeeId: employeeId,
+              employeeUuid: employeeUuid,
+              employeeCode: employeeCode,
+            );
           })
           .toList();
       items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -108,39 +156,19 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
         }).toList();
       }
 
-      final targetUuid = (employeeUuid ?? '').trim();
-      if (targetUuid.isNotEmpty) {
-        items = items.where((item) {
-          if (item.employeeUuid.isNotEmpty) {
-            return item.employeeUuid == targetUuid;
-          }
-          if (employeeCode != null && employeeCode.isNotEmpty && item.employeeCode != null && item.employeeCode!.isNotEmpty) {
-            return item.employeeCode!.trim().toUpperCase() == employeeCode.trim().toUpperCase();
-          }
-          return employeeId != null && employeeId != 0 ? item.employeeId == employeeId : true;
-        }).toList();
-      } else if (employeeUid != null && employeeUid.isNotEmpty) {
-        items = items.where((item) {
-          if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
-            return item.employeeUid == employeeUid;
-          }
-          if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
-            return item.employeeCode == employeeUid;
-          }
-          return employeeId != null && employeeId != 0 ? item.employeeId == employeeId : true;
-        }).toList();
-      } else if (employeeCode != null && employeeCode.isNotEmpty) {
-        items = items.where((item) {
-          if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
-            return item.employeeCode == employeeCode;
-          }
-          if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
-            return item.employeeUid == employeeCode;
-          }
-          return employeeId != null && employeeId != 0 ? item.employeeId == employeeId : true;
-        }).toList();
-      } else if (employeeId != null && employeeId != 0) {
-        items = items.where((item) => item.employeeId == employeeId).toList();
+      if ((employeeUuid ?? '').trim().isNotEmpty ||
+          (employeeUid ?? '').trim().isNotEmpty ||
+          (employeeCode ?? '').trim().isNotEmpty ||
+          (employeeId != null && employeeId != 0)) {
+        items = items
+            .where((item) => _matchesOdTarget(
+                  item,
+                  employeeId: employeeId,
+                  employeeUuid: employeeUuid,
+                  employeeUid: employeeUid,
+                  employeeCode: employeeCode,
+                ))
+            .toList();
       }
 
       if (statusFilter != null && statusFilter.isNotEmpty && statusFilter != 'All') {
@@ -179,35 +207,23 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
     String? organizationId,
   }) async {
     try {
-      final targetUuid = (employeeUuid ?? '').trim();
       final snapshot = await _collection.get();
-
       final activeItems = snapshot.docs
           .map((doc) => OnDutyAssignment.fromMap({...doc.data(), 'id': int.tryParse(doc.id) ?? doc.data()['id'] ?? 0}))
           .where((item) {
+            if (!item.isOngoing) return false;
             if (organizationId != null && organizationId.isNotEmpty) {
-              if (item.organizationId != null && item.organizationId!.isNotEmpty && item.organizationId != organizationId) {
+              if (item.organizationId != null && organizationId != item.organizationId && item.organizationId!.isNotEmpty) {
                 return false;
               }
             }
-            if (targetUuid.isNotEmpty && item.employeeUuid.isNotEmpty) {
-              return item.employeeUuid == targetUuid && item.isOngoing;
-            }
-            if (employeeUid != null && employeeUid.isNotEmpty) {
-              if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
-                return item.employeeUid == employeeUid && item.isOngoing;
-              }
-              if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
-                return item.employeeCode == employeeUid && item.isOngoing;
-              }
-            }
-            if (employeeCode != null && employeeCode.isNotEmpty) {
-              if (item.employeeCode != null && item.employeeCode!.isNotEmpty) {
-                return item.employeeCode == employeeCode && item.isOngoing;
-              }
-            }
-            final matchesEmp = item.employeeId == employeeId || employeeId == 0;
-            return matchesEmp && item.isOngoing;
+            return _matchesOdTarget(
+              item,
+              employeeId: employeeId,
+              employeeUuid: employeeUuid,
+              employeeUid: employeeUid,
+              employeeCode: employeeCode,
+            );
           })
           .toList();
 

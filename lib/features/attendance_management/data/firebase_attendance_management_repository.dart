@@ -8,6 +8,8 @@ import '../domain/attendance_management_stats.dart';
 class _EmployeeStatusSnapshot {
   const _EmployeeStatusSnapshot({
     required this.activeCount,
+    required this.activeUuids,
+    required this.inactiveUuids,
     required this.activeIds,
     required this.activeCodes,
     required this.inactiveIds,
@@ -15,12 +17,23 @@ class _EmployeeStatusSnapshot {
   });
 
   final int activeCount;
+  final Set<String> activeUuids;
+  final Set<String> inactiveUuids;
   final Set<int> activeIds;
   final Set<String> activeCodes;
   final Set<int> inactiveIds;
   final Set<String> inactiveCodes;
 
-  bool isExcluded({required int employeeId, required String employeeCode}) {
+  bool isExcluded({
+    required int employeeId,
+    required String employeeCode,
+    String employeeUuid = '',
+  }) {
+    final uuid = employeeUuid.trim();
+    if (uuid.isNotEmpty) {
+      if (inactiveUuids.contains(uuid)) return true;
+      if (activeUuids.contains(uuid)) return false;
+    }
     final code = employeeCode.trim().toUpperCase();
     if (code.isNotEmpty) {
       if (inactiveCodes.contains(code)) return true;
@@ -30,7 +43,7 @@ class _EmployeeStatusSnapshot {
       if (inactiveIds.contains(employeeId) && !activeIds.contains(employeeId)) {
         return true;
       }
-      if (inactiveIds.contains(employeeId) && code.isEmpty) {
+      if (inactiveIds.contains(employeeId) && code.isEmpty && uuid.isEmpty) {
         return true;
       }
     }
@@ -58,6 +71,8 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
   static DateTime? _empCodeCacheTime;
 
   Future<_EmployeeStatusSnapshot> _loadEmployeeStatusSnapshot() async {
+    final activeUuids = <String>{};
+    final inactiveUuids = <String>{};
     final activeIds = <int>{};
     final activeCodes = <String>{};
     final inactiveIds = <int>{};
@@ -86,6 +101,7 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
       for (final doc in snap.docs) {
         final data = doc.data();
         final email = (data['email_address'] ?? data['email'] ?? '').toString().trim().toLowerCase();
+        final dataUuid = (data['employee_uuid'] as String? ?? '').trim();
         final storedCode = (data['employee_id'] ?? '').toString().trim().toUpperCase();
         final docId = doc.id.trim().toUpperCase();
         if (email == 'rahul.sharma@igreen.com' || storedCode == 'EMP-1001' || docId == 'EMP-1001') {
@@ -119,17 +135,21 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
 
         final isInactive = Employee.isStatusInactive(statusStr);
         if (isInactive) {
+          if (dataUuid.isNotEmpty) inactiveUuids.add(dataUuid);
           if (dataId > 0) inactiveIds.add(dataId);
           if (primaryCode.isNotEmpty) inactiveCodes.add(primaryCode);
           if (storedCode.isNotEmpty) inactiveCodes.add(storedCode);
           if (docId.isNotEmpty) inactiveCodes.add(docId);
         } else {
+          if (dataUuid.isNotEmpty) activeUuids.add(dataUuid);
           if (dataId > 0) activeIds.add(dataId);
           if (primaryCode.isNotEmpty) activeCodes.add(primaryCode);
           if (storedCode.isNotEmpty) activeCodes.add(storedCode);
           if (docId.isNotEmpty) activeCodes.add(docId);
 
-          final uniqueKey = primaryCode.isNotEmpty ? primaryCode : '${dataId}_$email';
+          final uniqueKey = dataUuid.isNotEmpty
+              ? dataUuid
+              : (primaryCode.isNotEmpty ? primaryCode : '${dataId}_$email');
           seenActiveKeys.add(uniqueKey);
         }
       }
@@ -137,6 +157,8 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
 
     return _EmployeeStatusSnapshot(
       activeCount: seenActiveKeys.length,
+      activeUuids: activeUuids,
+      inactiveUuids: inactiveUuids,
       activeIds: activeIds,
       activeCodes: activeCodes,
       inactiveIds: inactiveIds,
@@ -250,54 +272,104 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
     return 0;
   }
 
+  bool _matchesMgmtTarget(
+    Map<String, dynamic> data, {
+    int? employeeId,
+    String targetUuid = '',
+    String targetEmpCode = '',
+  }) {
+    final docUuid = (data['employee_uuid'] ?? '').toString().trim();
+    if (targetUuid.isNotEmpty && docUuid.isNotEmpty) {
+      return targetUuid == docUuid;
+    }
+
+    final docEmpCode = _extractDocEmpCode(data);
+    final docEmpIdNum = _extractDocEmpId(data);
+
+    if (targetEmpCode.isNotEmpty && docEmpCode.isNotEmpty) {
+      if (docEmpCode == targetEmpCode) return true;
+      final tPrefix = targetEmpCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      final dPrefix = docEmpCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      if (tPrefix.isNotEmpty && dPrefix.isNotEmpty && tPrefix != dPrefix) {
+        return false;
+      }
+      final tDigits = targetEmpCode.replaceAll(RegExp(r'\D'), '');
+      final dDigits = docEmpCode.replaceAll(RegExp(r'\D'), '');
+      return tDigits.isNotEmpty && tDigits == dDigits;
+    }
+
+    if (targetUuid.isNotEmpty && docUuid == targetUuid) return true;
+    if (targetEmpCode.isNotEmpty && docEmpCode == targetEmpCode) return true;
+    if (employeeId != null &&
+        docEmpIdNum == employeeId &&
+        (docEmpCode.isEmpty || targetEmpCode.isEmpty || docEmpCode == targetEmpCode)) {
+      return true;
+    }
+    return false;
+  }
+
   @override
   Future<List<AttendanceRecord>> getAllAttendanceRecords({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? monthYear,
     String? statusFilter,
   }) async {
-    // Resolve the target employee code so we can strictly isolate records
-    final String targetEmpCode = employeeId != null ? await _resolveEmpCode(employeeId) : '';
+    final String targetUuid = (employeeUuid ?? '').trim();
+    final String targetEmpCode = (employeeCode ?? '').trim().isNotEmpty
+        ? employeeCode!.trim().toUpperCase()
+        : (employeeId != null ? await _resolveEmpCode(employeeId) : '');
     final empStatus = await _loadEmployeeStatusSnapshot();
+    final hasFilter = targetUuid.isNotEmpty || employeeId != null || targetEmpCode.isNotEmpty;
 
-    if (employeeId != null &&
-        empStatus.isExcluded(employeeId: employeeId, employeeCode: targetEmpCode)) {
+    if (hasFilter &&
+        empStatus.isExcluded(
+          employeeId: employeeId ?? 0,
+          employeeCode: targetEmpCode,
+          employeeUuid: targetUuid,
+        )) {
       return [];
     }
 
     List<AttendanceRecord> firestoreRecords = [];
     try {
       final List<QueryDocumentSnapshot<Map<String, dynamic>>> docs = [];
+      if (targetUuid.isNotEmpty) {
+        final uuidSnap = await _recordsRef.where('employee_uuid', isEqualTo: targetUuid).get();
+        docs.addAll(uuidSnap.docs);
+      }
       if (employeeId != null) {
         final idSnap = await _recordsRef.where('employee_id', isEqualTo: employeeId).get();
-        docs.addAll(idSnap.docs);
-        if (targetEmpCode.isNotEmpty) {
-          final codeSnap = await _recordsRef.where('employee_code', isEqualTo: targetEmpCode).get();
-          for (final cd in codeSnap.docs) {
-            if (!docs.any((d) => d.id == cd.id)) {
-              docs.add(cd);
-            }
+        for (final d in idSnap.docs) {
+          if (!docs.any((existing) => existing.id == d.id)) {
+            docs.add(d);
           }
         }
-      } else {
+      }
+      if (targetEmpCode.isNotEmpty) {
+        final codeSnap = await _recordsRef.where('employee_code', isEqualTo: targetEmpCode).get();
+        for (final cd in codeSnap.docs) {
+          if (!docs.any((d) => d.id == cd.id)) {
+            docs.add(cd);
+          }
+        }
+      }
+      if (!hasFilter) {
         final snap = await _recordsRef.get();
         docs.addAll(snap.docs);
       }
 
       for (final doc in docs) {
         final data = doc.data();
-        if (employeeId != null) {
-          final docEmpCode = _extractDocEmpCode(data);
-          final docEmpIdNum = _extractDocEmpId(data);
-
-          // Strict isolation: skip records that explicitly belong to a different employee
-          if (targetEmpCode.isNotEmpty && docEmpCode.isNotEmpty && docEmpCode != targetEmpCode) {
-            continue;
-          }
-
-          final matchesEmp = (targetEmpCode.isNotEmpty && docEmpCode == targetEmpCode) ||
-              (docEmpIdNum == employeeId && (docEmpCode.isEmpty || targetEmpCode.isEmpty || docEmpCode == targetEmpCode));
-          if (!matchesEmp) continue;
+        if (hasFilter &&
+            !_matchesMgmtTarget(
+              data,
+              employeeId: employeeId,
+              targetUuid: targetUuid,
+              targetEmpCode: targetEmpCode,
+            )) {
+          continue;
         }
         firestoreRecords.add(AttendanceRecord.fromMap(data));
       }
@@ -305,23 +377,39 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
 
     final combinedMap = <String, AttendanceRecord>{};
     for (final r in _localMemoryCache.values) {
-      if (employeeId != null) {
-        final rCode = r.employeeCode.trim().toUpperCase();
-        if (targetEmpCode.isNotEmpty && rCode.isNotEmpty && rCode != targetEmpCode) continue;
-        if (r.employeeId != employeeId && !(targetEmpCode.isNotEmpty && rCode == targetEmpCode)) continue;
+      if (hasFilter &&
+          !_matchesMgmtTarget(
+            r.toMap(),
+            employeeId: employeeId,
+            targetUuid: targetUuid,
+            targetEmpCode: targetEmpCode,
+          )) {
+        continue;
       }
       final norm = _normalizeDateKey(r.date);
-      final key = r.employeeCode.isNotEmpty ? '${r.employeeCode}_$norm' : '${r.employeeId}_$norm';
+      final key = r.employeeUuid.trim().isNotEmpty
+          ? 'uuid_${r.employeeUuid.trim()}_$norm'
+          : (r.employeeCode.trim().isNotEmpty
+              ? '${r.employeeCode.trim().toUpperCase()}_$norm'
+              : '${r.employeeId}_$norm');
       combinedMap[key] = r;
     }
     for (final r in firestoreRecords) {
       final norm = _normalizeDateKey(r.date);
-      final key = r.employeeCode.isNotEmpty ? '${r.employeeCode}_$norm' : '${r.employeeId}_$norm';
+      final key = r.employeeUuid.trim().isNotEmpty
+          ? 'uuid_${r.employeeUuid.trim()}_$norm'
+          : (r.employeeCode.trim().isNotEmpty
+              ? '${r.employeeCode.trim().toUpperCase()}_$norm'
+              : '${r.employeeId}_$norm');
       combinedMap[key] = r;
     }
 
     var list = combinedMap.values
-        .where((r) => !empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode))
+        .where((r) => !empStatus.isExcluded(
+              employeeId: r.employeeId,
+              employeeCode: r.employeeCode,
+              employeeUuid: r.employeeUuid,
+            ))
         .toList();
 
     if (monthYear != null && monthYear.isNotEmpty) {
@@ -339,64 +427,90 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
   @override
   Stream<List<AttendanceRecord>> watchAllAttendanceRecords({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? monthYear,
     String? statusFilter,
   }) async* {
-    // Resolve the employee code once before streaming so we never hardcode IDs
-    final String targetEmpCode = employeeId != null ? await _resolveEmpCode(employeeId) : '';
+    final String targetUuid = (employeeUuid ?? '').trim();
+    final String targetEmpCode = (employeeCode ?? '').trim().isNotEmpty
+        ? employeeCode!.trim().toUpperCase()
+        : (employeeId != null ? await _resolveEmpCode(employeeId) : '');
     final empStatus = await _loadEmployeeStatusSnapshot();
+    final hasFilter = targetUuid.isNotEmpty || employeeId != null || targetEmpCode.isNotEmpty;
 
-    if (employeeId != null &&
-        empStatus.isExcluded(employeeId: employeeId, employeeCode: targetEmpCode)) {
+    if (hasFilter &&
+        empStatus.isExcluded(
+          employeeId: employeeId ?? 0,
+          employeeCode: targetEmpCode,
+          employeeUuid: targetUuid,
+        )) {
       yield [];
       return;
     }
 
-    final query = employeeId != null
-        ? _recordsRef.where('employee_id', isEqualTo: employeeId)
-        : _recordsRef;
+    final Query<Map<String, dynamic>> query;
+    if (targetUuid.isNotEmpty) {
+      query = _recordsRef.where('employee_uuid', isEqualTo: targetUuid);
+    } else if (targetEmpCode.isNotEmpty) {
+      query = _recordsRef.where('employee_code', isEqualTo: targetEmpCode);
+    } else if (employeeId != null) {
+      query = _recordsRef.where('employee_id', isEqualTo: employeeId);
+    } else {
+      query = _recordsRef;
+    }
 
     yield* query.snapshots().map((snap) {
       final List<AttendanceRecord> firestoreRecords = [];
       for (final doc in snap.docs) {
         final data = doc.data();
-        if (employeeId != null) {
-          final docEmpCode = (data['employee_code'] ?? data['employee_id'] ?? '').toString().trim().toUpperCase();
-          final docEmpIdRaw = data['employee_id'];
-          final docEmpIdNum = docEmpIdRaw is int ? docEmpIdRaw : (int.tryParse(docEmpIdRaw?.toString() ?? '') ?? 0);
-
-          if (targetEmpCode.isNotEmpty && docEmpCode.isNotEmpty && docEmpCode != targetEmpCode) continue;
-
-          final matchesEmp = (targetEmpCode.isNotEmpty && docEmpCode == targetEmpCode) ||
-              (docEmpIdNum == employeeId && (docEmpCode.isEmpty || targetEmpCode.isEmpty || docEmpCode == targetEmpCode));
-          if (!matchesEmp) continue;
+        if (hasFilter &&
+            !_matchesMgmtTarget(
+              data,
+              employeeId: employeeId,
+              targetUuid: targetUuid,
+              targetEmpCode: targetEmpCode,
+            )) {
+          continue;
         }
         firestoreRecords.add(AttendanceRecord.fromMap(data));
       }
 
       final combinedMap = <String, AttendanceRecord>{};
       for (final r in _localMemoryCache.values) {
-        if (employeeId != null) {
-          final rCode = r.employeeCode.trim().toUpperCase();
-          if (targetEmpCode.isNotEmpty && rCode.isNotEmpty && rCode != targetEmpCode) continue;
-          if (r.employeeId != employeeId && !(targetEmpCode.isNotEmpty && rCode == targetEmpCode)) continue;
+        if (hasFilter &&
+            !_matchesMgmtTarget(
+              r.toMap(),
+              employeeId: employeeId,
+              targetUuid: targetUuid,
+              targetEmpCode: targetEmpCode,
+            )) {
+          continue;
         }
         final norm = _normalizeDateKey(r.date);
-        final key = r.employeeUuid.isNotEmpty
-            ? 'uuid_${r.employeeUuid}_$norm'
-            : (r.employeeCode.isNotEmpty ? '${r.employeeCode}_$norm' : '${r.employeeId}_$norm');
+        final key = r.employeeUuid.trim().isNotEmpty
+            ? 'uuid_${r.employeeUuid.trim()}_$norm'
+            : (r.employeeCode.trim().isNotEmpty
+                ? '${r.employeeCode.trim().toUpperCase()}_$norm'
+                : '${r.employeeId}_$norm');
         combinedMap[key] = r;
       }
       for (final r in firestoreRecords) {
         final norm = _normalizeDateKey(r.date);
-        final key = r.employeeUuid.isNotEmpty
-            ? 'uuid_${r.employeeUuid}_$norm'
-            : (r.employeeCode.isNotEmpty ? '${r.employeeCode}_$norm' : '${r.employeeId}_$norm');
+        final key = r.employeeUuid.trim().isNotEmpty
+            ? 'uuid_${r.employeeUuid.trim()}_$norm'
+            : (r.employeeCode.trim().isNotEmpty
+                ? '${r.employeeCode.trim().toUpperCase()}_$norm'
+                : '${r.employeeId}_$norm');
         combinedMap[key] = r;
       }
 
       var list = combinedMap.values
-          .where((r) => !empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode))
+          .where((r) => !empStatus.isExcluded(
+                employeeId: r.employeeId,
+                employeeCode: r.employeeCode,
+                employeeUuid: r.employeeUuid,
+              ))
           .toList();
 
       if (monthYear != null && monthYear.isNotEmpty) {
@@ -430,7 +544,7 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
 
       final combinedMap = <String, AttendanceRecord>{};
       for (final r in _localMemoryCache.values) {
-        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode)) continue;
+        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode, employeeUuid: r.employeeUuid)) continue;
         final norm = _normalizeDateKey(r.date);
         if (norm == targetDate) {
           final key = r.employeeUuid.isNotEmpty
@@ -440,7 +554,7 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
         }
       }
       for (final r in firestoreRecords) {
-        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode)) continue;
+        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode, employeeUuid: r.employeeUuid)) continue;
         final norm = _normalizeDateKey(r.date);
         if (norm == targetDate) {
           final key = r.employeeUuid.isNotEmpty
@@ -501,7 +615,7 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
 
       final combinedMap = <String, AttendanceRecord>{};
       for (final r in _localMemoryCache.values) {
-        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode)) continue;
+        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode, employeeUuid: r.employeeUuid)) continue;
         final norm = _normalizeDateKey(r.date);
         if (norm == targetDate) {
           final key = r.employeeUuid.isNotEmpty
@@ -511,7 +625,7 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
         }
       }
       for (final r in firestoreRecords) {
-        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode)) continue;
+        if (empStatus.isExcluded(employeeId: r.employeeId, employeeCode: r.employeeCode, employeeUuid: r.employeeUuid)) continue;
         final norm = _normalizeDateKey(r.date);
         if (norm == targetDate) {
           final key = r.employeeUuid.isNotEmpty
@@ -647,33 +761,59 @@ class FirebaseAttendanceManagementRepository implements AttendanceManagementRepo
   }
 
   @override
-  Future<void> deleteAttendanceRecord(int employeeId, String date) async {
+  Future<void> deleteAttendanceRecord(
+    int employeeId,
+    String date, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
     final normDate = _normalizeDateKey(date);
-    final empCode = await _resolveEmpCode(employeeId);
+    final empCode = (employeeCode ?? '').trim().isNotEmpty
+        ? employeeCode!.trim().toUpperCase()
+        : await _resolveEmpCode(employeeId);
+    final targetUuid = (employeeUuid ?? '').trim();
 
-    // Clear memory cache for both key forms
-    _localMemoryCache.remove('${employeeId}_$date');
-    _localMemoryCache.remove('${employeeId}_$normDate');
+    // Clear memory cache for uuid / code / legacy key forms
+    if (targetUuid.isNotEmpty) {
+      _localMemoryCache.remove('uuid_${targetUuid}_$date');
+      _localMemoryCache.remove('uuid_${targetUuid}_$normDate');
+    }
     if (empCode.isNotEmpty) {
       _localMemoryCache.remove('${empCode}_$date');
       _localMemoryCache.remove('${empCode}_$normDate');
+    } else {
+      _localMemoryCache.remove('${employeeId}_$date');
+      _localMemoryCache.remove('${employeeId}_$normDate');
     }
 
     try {
+      // Delete canonical UUID-queried documents first when UUID is provided
+      if (targetUuid.isNotEmpty) {
+        final uuidSnap = await _recordsRef.where('employee_uuid', isEqualTo: targetUuid).get();
+        for (final doc in uuidSnap.docs) {
+          final dNorm = _normalizeDateKey((doc.data()['date'] ?? '').toString());
+          if (dNorm == normDate) {
+            await doc.reference.delete();
+          }
+        }
+      }
+
       // Delete code-keyed document (e.g. EMPCODE_20260925)
       if (empCode.isNotEmpty) {
         await _recordsRef.doc('${empCode}_${normDate.replaceAll('-', '')}').delete();
         await _recordsRef.doc('${empCode}_${date.replaceAll('-', '')}').delete();
       }
 
-      // Delete integer-keyed document, but ONLY if it belongs to this employee
-      // (to avoid accidentally deleting a different employee's legacy doc)
+      // Delete integer-keyed document ONLY if it belongs to this employee (UUID & code check)
       final intDocId = '${employeeId}_${normDate.replaceAll('-', '')}';
       final intSnap = await _recordsRef.doc(intDocId).get();
       if (intSnap.exists) {
-        final docEmpCode = (intSnap.data()?['employee_code'] ?? intSnap.data()?['employee_id'] ?? '').toString().trim().toUpperCase();
-        // Only delete if the document's code matches this employee (or doc has no code)
-        if (docEmpCode.isEmpty || empCode.isEmpty || docEmpCode == empCode) {
+        final data = intSnap.data() ?? const <String, dynamic>{};
+        final docEmpUuid = (data['employee_uuid'] ?? '').toString().trim();
+        final docEmpCode = _extractDocEmpCode(data);
+        final uuidOk = targetUuid.isEmpty || docEmpUuid.isEmpty || docEmpUuid == targetUuid;
+        final codeOk = empCode.isEmpty || docEmpCode.isEmpty || docEmpCode == empCode;
+        if (uuidOk && codeOk) {
           await _recordsRef.doc(intDocId).delete();
         }
       }

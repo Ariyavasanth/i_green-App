@@ -30,6 +30,67 @@ enum AttendanceStatusInfo {
 }
 
 class AttendanceStatusHelper {
+  static String _codePrefix(String code) =>
+      code.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
+
+  static int _codeDigits(String code) =>
+      int.tryParse(code.replaceAll(RegExp(r'\D'), '')) ?? 0;
+
+  /// Canonical cross-organization identity matcher.
+  ///
+  /// - When both sides have non-empty `employeeUuid`, ONLY UUID equality passes.
+  /// - When both sides have non-empty `employeeCode`, exact match or same letter
+  ///   prefix + digits passes; differing prefixes (e.g. `IGT-0001` vs
+  ///   `INGT-0001`) are strictly rejected even when integer IDs collide.
+  /// - Bare integer ID or full-name fallback is used only when not contradicted
+  ///   by UUID or prefixed employee code.
+  static bool matchesEmployeeIdentity({
+    required Employee employee,
+    String candidateUuid = '',
+    String candidateCode = '',
+    int candidateId = 0,
+    String candidateName = '',
+  }) {
+    final empUuid = employee.employeeUuid.trim();
+    final candUuid = candidateUuid.trim();
+    if (empUuid.isNotEmpty && candUuid.isNotEmpty) {
+      return empUuid == candUuid;
+    }
+
+    final empCode = employee.employeeId.trim().toUpperCase();
+    final candCode = candidateCode.trim().toUpperCase();
+    if (empCode.isNotEmpty && candCode.isNotEmpty) {
+      if (empCode == candCode) return true;
+      final empPrefix = _codePrefix(empCode);
+      final candPrefix = _codePrefix(candCode);
+      final empDigits = _codeDigits(empCode);
+      final candDigits = _codeDigits(candCode);
+      if (empPrefix.isNotEmpty && candPrefix.isNotEmpty && empPrefix != candPrefix) {
+        return false;
+      }
+      if (empDigits > 0 && candDigits > 0) {
+        return empDigits == candDigits;
+      }
+      return false;
+    }
+
+    if (candidateId != 0 && employee.id != 0 && candidateId == employee.id) {
+      return true;
+    }
+    final empNum = _codeDigits(empCode);
+    if (empNum > 0 && candidateId > 0 && candidateId == empNum && _codePrefix(empCode).isEmpty) {
+      return true;
+    }
+
+    final empNameLower = employee.fullName.trim().toLowerCase();
+    final candNameLower = candidateName.trim().toLowerCase();
+    if (empNameLower.isNotEmpty && candNameLower.isNotEmpty && empNameLower == candNameLower) {
+      return true;
+    }
+
+    return false;
+  }
+
   static AttendanceStatusInfo? resolveStatus({
     required Employee employee,
     required DateTime date,
@@ -57,25 +118,17 @@ class AttendanceStatusHelper {
       }
     }
 
-    final curEmpUuid = employee.employeeUuid.trim();
-    final curEmpCode = employee.employeeId.trim().toUpperCase();
-
     // Check if approved permission exists for this employee on this date
     bool hasApprovedPermission = false;
     if (permissions != null && permissions.isNotEmpty) {
       for (final perm in permissions) {
-        final permUuid = perm.employeeUuid.trim();
-        final permEmpCode = perm.employeeCode.trim().toUpperCase();
-        if (curEmpUuid.isNotEmpty && permUuid.isNotEmpty && permUuid != curEmpUuid) {
-          continue;
-        }
-        if (curEmpCode.isNotEmpty && permEmpCode.isNotEmpty && permEmpCode != curEmpCode) {
-          continue;
-        }
-        final isEmpMatch = (curEmpUuid.isNotEmpty && permUuid == curEmpUuid) ||
-            perm.employeeId == employee.id ||
-            (curEmpCode.isNotEmpty && permEmpCode == curEmpCode) ||
-            (perm.employeeName.trim().toLowerCase() == employee.fullName.trim().toLowerCase() && employee.fullName.trim().isNotEmpty);
+        final isEmpMatch = matchesEmployeeIdentity(
+          employee: employee,
+          candidateUuid: perm.employeeUuid,
+          candidateCode: perm.employeeCode,
+          candidateId: perm.employeeId,
+          candidateName: perm.employeeName,
+        );
         final isApproved = perm.status == PermissionStatus.approved;
         if (isEmpMatch && isApproved) {
           final pDate = DateTime(perm.date.year, perm.date.month, perm.date.day);
@@ -87,27 +140,23 @@ class AttendanceStatusHelper {
       }
     }
 
-    // 1. If an explicit AttendanceRecord exists (prefer employee_uuid, else code/ID)
-    final recEmpUuid = record?.employeeUuid.trim() ?? '';
-    final recEmpCode = record?.employeeCode.trim().toUpperCase() ?? '';
-    final recNum = int.tryParse(recEmpCode.replaceAll(RegExp(r'\D'), '')) ?? (record?.employeeId ?? 0);
-    final curNum = int.tryParse(curEmpCode.replaceAll(RegExp(r'\D'), '')) ?? employee.id;
-    final isUuidMatch = curEmpUuid.isNotEmpty && recEmpUuid.isNotEmpty
-        ? curEmpUuid == recEmpUuid
-        : null;
-    final isCodeOrIdMatch = isUuidMatch ??
-        ((recEmpCode == curEmpCode) ||
-            (recNum > 0 && curNum > 0 && recNum == curNum) ||
-            (record != null && record.employeeId > 0 && record.employeeId == employee.id));
-
+    // 1. If an explicit AttendanceRecord exists (canonical UUID / prefix-safe code match)
+    final isBareSyntheticRecord = record != null &&
+        record.employeeUuid.trim().isEmpty &&
+        record.employeeCode.trim().isEmpty &&
+        record.employeeId == 0 &&
+        record.employeeName.trim().isEmpty;
     final effectiveRecord = (record != null &&
-            ((isUuidMatch == false) ||
-                (isUuidMatch == null &&
-                    recEmpCode.isNotEmpty &&
-                    curEmpCode.isNotEmpty &&
-                    !isCodeOrIdMatch)))
-        ? null
-        : record;
+            (isBareSyntheticRecord ||
+                matchesEmployeeIdentity(
+                  employee: employee,
+                  candidateUuid: record.employeeUuid,
+                  candidateCode: record.employeeCode,
+                  candidateId: record.employeeId,
+                  candidateName: record.employeeName,
+                )))
+        ? record
+        : null;
 
     if (effectiveRecord != null) {
       final stLower = effectiveRecord.status.trim().toLowerCase();
@@ -172,21 +221,13 @@ class AttendanceStatusHelper {
       bool hasActiveOdAssignment = false;
       if (onDutyAssignments != null && onDutyAssignments.isNotEmpty) {
         for (final od in onDutyAssignments) {
-          final odUuid = od.employeeUuid.trim();
-          final odCode = (od.employeeCode ?? '').trim().toUpperCase();
-          if (curEmpUuid.isNotEmpty && odUuid.isNotEmpty && odUuid != curEmpUuid) {
-            continue;
-          }
-          if (curEmpCode.isNotEmpty && odCode.isNotEmpty && odCode != curEmpCode) {
-            continue;
-          }
-          final isEmpMatch = (curEmpUuid.isNotEmpty && odUuid == curEmpUuid) ||
-              (curEmpCode.isNotEmpty && odCode == curEmpCode) ||
-              od.employeeId == employee.id ||
-              (curNum > 0 && od.employeeId > 0 && curNum == od.employeeId) ||
-              (od.employeeName.trim().isNotEmpty &&
-                  employee.fullName.trim().isNotEmpty &&
-                  od.employeeName.trim().toLowerCase() == employee.fullName.trim().toLowerCase());
+          final isEmpMatch = matchesEmployeeIdentity(
+            employee: employee,
+            candidateUuid: od.employeeUuid,
+            candidateCode: od.employeeCode ?? '',
+            candidateId: od.employeeId,
+            candidateName: od.employeeName,
+          );
           if (isEmpMatch &&
               od.status.toUpperCase() != 'CANCELLED' &&
               od.status.toUpperCase() != 'REJECTED') {
@@ -216,20 +257,16 @@ class AttendanceStatusHelper {
       return AttendanceStatusInfo.present;
     }
 
-    // 2. Check Leave Requests (Only Approved leaves resolve to On Leave or LOP, isolated by employee_uuid / employeeCode)
+    // 2. Check Leave Requests (Only Approved leaves resolve to On Leave or LOP, isolated by employee_uuid / prefix-safe employeeCode)
     if (leaves != null && leaves.isNotEmpty) {
       for (final leave in leaves) {
-        final leaveUuid = leave.employeeUuid.trim();
-        final leaveCode = leave.employeeCustomId.trim().toUpperCase();
-        if (curEmpUuid.isNotEmpty && leaveUuid.isNotEmpty && leaveUuid != curEmpUuid) {
-          continue;
-        }
-        if (leaveCode.isNotEmpty && curEmpCode.isNotEmpty && leaveCode != curEmpCode) {
-          continue;
-        }
-        final isLeaveEmpMatch = (curEmpUuid.isNotEmpty && leaveUuid == curEmpUuid) ||
-            (curEmpCode.isNotEmpty && leaveCode == curEmpCode) ||
-            leave.employeeId == employee.id;
+        final isLeaveEmpMatch = matchesEmployeeIdentity(
+          employee: employee,
+          candidateUuid: leave.employeeUuid,
+          candidateCode: leave.employeeCustomId,
+          candidateId: leave.employeeId,
+          candidateName: leave.employeeName,
+        );
         if (isLeaveEmpMatch &&
             leave.status.trim().toLowerCase() == 'approved') {
           final fromDt = _parseDate(leave.fromDate);
@@ -288,24 +325,16 @@ class AttendanceStatusHelper {
       }
     }
 
-    // 3. Check On Duty Assignments (Isolated by employee_uuid / code / integer id)
+    // 3. Check On Duty Assignments (Isolated by employee_uuid / prefix-safe code)
     if (onDutyAssignments != null && onDutyAssignments.isNotEmpty) {
       for (final od in onDutyAssignments) {
-        final odUuid = od.employeeUuid.trim();
-        final odCode = (od.employeeCode ?? '').trim().toUpperCase();
-        if (curEmpUuid.isNotEmpty && odUuid.isNotEmpty && odUuid != curEmpUuid) {
-          continue;
-        }
-        if (curEmpCode.isNotEmpty && odCode.isNotEmpty && odCode != curEmpCode) {
-          continue;
-        }
-        final isEmpMatch = (curEmpUuid.isNotEmpty && odUuid == curEmpUuid) ||
-            (curEmpCode.isNotEmpty && odCode == curEmpCode) ||
-            od.employeeId == employee.id ||
-            (curNum > 0 && od.employeeId > 0 && curNum == od.employeeId) ||
-            (od.employeeName.trim().isNotEmpty &&
-                employee.fullName.trim().isNotEmpty &&
-                od.employeeName.trim().toLowerCase() == employee.fullName.trim().toLowerCase());
+        final isEmpMatch = matchesEmployeeIdentity(
+          employee: employee,
+          candidateUuid: od.employeeUuid,
+          candidateCode: od.employeeCode ?? '',
+          candidateId: od.employeeId,
+          candidateName: od.employeeName,
+        );
         if (isEmpMatch &&
             od.status.toUpperCase() != 'CANCELLED' &&
             od.status.toUpperCase() != 'REJECTED') {

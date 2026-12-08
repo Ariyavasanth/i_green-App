@@ -96,28 +96,35 @@ class PayrollCalculationService {
   }) {
     final empUuid = employee.employeeUuid.trim();
     final normEmpName = employee.fullName.trim().toLowerCase();
-    final normFirstName = employee.firstName.trim().toLowerCase();
     final normEmpCode = employee.employeeId.trim().toLowerCase().replaceAll('-', '').replaceAll(' ', '');
+    final empPrefix = employee.employeeId.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
 
     final approved = requests.where((req) {
       if (req.status.trim().toLowerCase() != 'approved') return false;
 
-      if (empUuid.isNotEmpty && req.employeeUuid.isNotEmpty) {
-        return req.employeeUuid == empUuid;
+      final reqUuid = req.employeeUuid.trim();
+      if (empUuid.isNotEmpty && reqUuid.isNotEmpty) {
+        return reqUuid == empUuid;
       }
+
+      final reqCodeClean = req.employeeCode.trim().toLowerCase().replaceAll('-', '').replaceAll(' ', '');
+      final reqPrefix = req.employeeCode.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
+      if (normEmpCode.isNotEmpty && reqCodeClean.isNotEmpty) {
+        if (reqCodeClean == normEmpCode) return true;
+        if (empPrefix.isNotEmpty && reqPrefix.isNotEmpty && empPrefix != reqPrefix) {
+          return false;
+        }
+        final empDigits = normEmpCode.replaceAll(RegExp(r'\D'), '');
+        final reqDigits = reqCodeClean.replaceAll(RegExp(r'\D'), '');
+        return empDigits.isNotEmpty && empDigits == reqDigits;
+      }
+
+      if (req.employeeId != null && req.employeeId == employee.id) return true;
 
       final reqName = req.employeeName.trim().toLowerCase();
-      final reqCode = reqName.replaceAll('-', '').replaceAll(' ', '');
-
-      if (normEmpCode.isNotEmpty &&
-          req.employeeCode.isNotEmpty &&
-          req.employeeCode.trim().toLowerCase().replaceAll('-', '') == normEmpCode) {
-        return true;
-      }
-      if (req.employeeId != null && req.employeeId == employee.id) return true;
-      if (normEmpName.isNotEmpty && (reqName == normEmpName || reqName.contains(normEmpName) || normEmpName.contains(reqName))) return true;
-      if (normFirstName.isNotEmpty && reqName.contains(normFirstName)) return true;
-      if (normEmpCode.isNotEmpty && (reqCode == normEmpCode || reqCode.contains(normEmpCode) || normEmpCode.contains(reqCode))) return true;
+      final reqNameAsCode = reqName.replaceAll('-', '').replaceAll(' ', '');
+      if (normEmpName.isNotEmpty && reqName == normEmpName) return true;
+      if (normEmpCode.isNotEmpty && reqNameAsCode == normEmpCode) return true;
 
       return false;
     }).toList();

@@ -66,74 +66,46 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
     final month = widget.focusedMonth.month;
     final daysInMonth = DateTime(year, month + 1, 0).day;
 
-    // Index records by unique employee identifier + date string "DD-MM-YYYY"
-    final recordMap = <String, AttendanceRecord>{};
+    // Index records canonically by employee_uuid + date and grouped by date for
+    // strict cross-org fallback filtering (avoiding overwriting id=1 collisions).
+    final recordUuidMap = <String, AttendanceRecord>{};
+    final recordsByDate = <String, List<AttendanceRecord>>{};
     for (final r in widget.records) {
       final dt = _parseKey(r.date);
       final dateKey = dt != null
           ? '${dt.day.toString().padLeft(2, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.year}'
           : r.date;
 
-      if (r.employeeUuid.isNotEmpty) {
-        recordMap['uuid_${r.employeeUuid}_$dateKey'] = r;
+      if (r.employeeUuid.trim().isNotEmpty) {
+        recordUuidMap['${r.employeeUuid.trim()}_$dateKey'] = r;
       }
-      if (r.employeeCode.isNotEmpty) {
-        final codeUpper = r.employeeCode.trim().toUpperCase();
-        recordMap['${codeUpper}_$dateKey'] = r;
-        final rNum = int.tryParse(codeUpper.replaceAll(RegExp(r'\D'), '')) ?? 0;
-        if (rNum > 0) {
-          recordMap['num_${rNum}_$dateKey'] = r;
-          recordMap['IGT-${rNum.toString().padLeft(4, '0')}_$dateKey'] = r;
-          recordMap['IGT-${rNum}_$dateKey'] = r;
-        }
-      }
-      if (r.employeeId != 0) {
-        recordMap['${r.employeeId}_$dateKey'] = r;
-        recordMap['num_${r.employeeId}_$dateKey'] = r;
-      }
-      if (r.employeeName.isNotEmpty) {
-        recordMap['${r.employeeName.trim().toLowerCase()}_$dateKey'] = r;
-      }
+      recordsByDate.putIfAbsent(dateKey, () => []).add(r);
     }
 
-    final siteVisitMap = <String, List<SiteVisitRecord>>{};
+    final siteVisitUuidMap = <String, List<SiteVisitRecord>>{};
+    final siteVisitsByDate = <String, List<SiteVisitRecord>>{};
     for (final v in widget.siteVisits ?? const <SiteVisitRecord>[]) {
       final dt = _parseKey(v.visitDate);
       final dateKey = dt != null
           ? '${dt.day.toString().padLeft(2, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.year}'
           : v.visitDate;
-      if (v.employeeUuid.isNotEmpty) {
-        siteVisitMap.putIfAbsent('uuid_${v.employeeUuid}_$dateKey', () => []).add(v);
+      if (v.employeeUuid.trim().isNotEmpty) {
+        siteVisitUuidMap.putIfAbsent('${v.employeeUuid.trim()}_$dateKey', () => []).add(v);
       }
-      if (v.employeeCode.isNotEmpty) {
-        siteVisitMap.putIfAbsent('${v.employeeCode.trim().toUpperCase()}_$dateKey', () => []).add(v);
-      }
-      if (v.employeeId != 0) {
-        siteVisitMap.putIfAbsent('${v.employeeId}_$dateKey', () => []).add(v);
-      }
-      if (v.employeeName.trim().isNotEmpty) {
-        siteVisitMap.putIfAbsent('${v.employeeName.trim().toLowerCase()}_$dateKey', () => []).add(v);
-      }
+      siteVisitsByDate.putIfAbsent(dateKey, () => []).add(v);
     }
 
-    final odMap = <String, List<OnDutyAssignment>>{};
+    final odUuidMap = <String, List<OnDutyAssignment>>{};
+    final odByDate = <String, List<OnDutyAssignment>>{};
     for (final od in widget.onDutyAssignments ?? const <OnDutyAssignment>[]) {
       final dt = _parseKey(od.date);
       final dateKey = dt != null
           ? '${dt.day.toString().padLeft(2, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.year}'
           : od.date;
-      if (od.employeeUuid.isNotEmpty) {
-        odMap.putIfAbsent('uuid_${od.employeeUuid}_$dateKey', () => []).add(od);
+      if (od.employeeUuid.trim().isNotEmpty) {
+        odUuidMap.putIfAbsent('${od.employeeUuid.trim()}_$dateKey', () => []).add(od);
       }
-      if (od.employeeCode != null && od.employeeCode!.trim().isNotEmpty) {
-        odMap.putIfAbsent('${od.employeeCode!.trim().toUpperCase()}_$dateKey', () => []).add(od);
-      }
-      if (od.employeeId != 0) {
-        odMap.putIfAbsent('${od.employeeId}_$dateKey', () => []).add(od);
-      }
-      if (od.employeeName.trim().isNotEmpty) {
-        odMap.putIfAbsent('${od.employeeName.trim().toLowerCase()}_$dateKey', () => []).add(od);
-      }
+      odByDate.putIfAbsent(dateKey, () => []).add(od);
     }
 
     if (widget.employees.isEmpty) {
@@ -332,7 +304,18 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
                                   SizedBox(
                                     width: dayColWidth,
                                     child: Center(
-                                      child: _buildDayCell(emp, day, month, year, recordMap, siteVisitMap, odMap),
+                                      child: _buildDayCell(
+                                        emp,
+                                        day,
+                                        month,
+                                        year,
+                                        recordUuidMap,
+                                        recordsByDate,
+                                        siteVisitUuidMap,
+                                        siteVisitsByDate,
+                                        odUuidMap,
+                                        odByDate,
+                                      ),
                                     ),
                                   ),
                               ],
@@ -420,53 +403,34 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
     int day,
     int month,
     int year,
-    Map<String, AttendanceRecord> recordMap,
-    Map<String, List<SiteVisitRecord>> siteVisitMap,
-    Map<String, List<OnDutyAssignment>> odMap,
+    Map<String, AttendanceRecord> recordUuidMap,
+    Map<String, List<AttendanceRecord>> recordsByDate,
+    Map<String, List<SiteVisitRecord>> siteVisitUuidMap,
+    Map<String, List<SiteVisitRecord>> siteVisitsByDate,
+    Map<String, List<OnDutyAssignment>> odUuidMap,
+    Map<String, List<OnDutyAssignment>> odByDate,
   ) {
     final date = DateTime(year, month, day);
     final dateStr = '${day.toString().padLeft(2, '0')}-${month.toString().padLeft(2, '0')}-$year';
 
     final empUuid = emp.employeeUuid.trim();
-    final empCodeUpper = emp.employeeId.trim().toUpperCase();
-    final empNameLower = emp.fullName.trim().toLowerCase();
 
-    final empNum = int.tryParse(empCodeUpper.replaceAll(RegExp(r'\D'), '')) ?? emp.id;
-
-    // 0. Canonical match: employee_uuid
+    // 0. Canonical match: employee_uuid, then prefix-safe fallback over date's records
     AttendanceRecord? record;
     if (empUuid.isNotEmpty) {
-      record = recordMap['uuid_${empUuid}_$dateStr'];
+      record = recordUuidMap['${empUuid}_$dateStr'];
     }
-    // 1. Primary match: specific employee code (e.g. 'IGT-0217' or 'IGT-217')
-    if (record == null && empCodeUpper.isNotEmpty) {
-      record = recordMap['${empCodeUpper}_$dateStr'];
-    }
-    // Try padded / unpadded variants
-    if (record == null && empNum > 0) {
-      record = recordMap['IGT-${empNum.toString().padLeft(4, '0')}_$dateStr'] ??
-          recordMap['IGT-${empNum}_$dateStr'] ??
-          recordMap['num_${empNum}_$dateStr'];
-    }
-    // 2. Secondary match: specific full name (isolated from other employee codes)
-    if (record == null && empNameLower.isNotEmpty) {
-      final cand = recordMap['${empNameLower}_$dateStr'];
-      if (cand != null) {
-        final cCode = cand.employeeCode.trim().toUpperCase();
-        final cNum = int.tryParse(cCode.replaceAll(RegExp(r'\D'), '')) ?? cand.employeeId;
-        if (cCode.isEmpty || cCode == empCodeUpper || (cNum > 0 && empNum > 0 && cNum == empNum)) {
+    if (record == null) {
+      for (final cand in recordsByDate[dateStr] ?? const <AttendanceRecord>[]) {
+        if (AttendanceStatusHelper.matchesEmployeeIdentity(
+          employee: emp,
+          candidateUuid: cand.employeeUuid,
+          candidateCode: cand.employeeCode,
+          candidateId: cand.employeeId,
+          candidateName: cand.employeeName,
+        )) {
           record = cand;
-        }
-      }
-    }
-    // 3. Fallback: integer ID (strictly isolated from other employee codes)
-    if (record == null && emp.id != 0) {
-      final cand = recordMap['${emp.id}_$dateStr'] ?? (empNum > 0 ? recordMap['num_${empNum}_$dateStr'] : null);
-      if (cand != null) {
-        final cCode = cand.employeeCode.trim().toUpperCase();
-        final cNum = int.tryParse(cCode.replaceAll(RegExp(r'\D'), '')) ?? cand.employeeId;
-        if (cCode.isEmpty || cCode == empCodeUpper || (cNum > 0 && empNum > 0 && cNum == empNum)) {
-          record = cand;
+          break;
         }
       }
     }
@@ -511,26 +475,38 @@ class _AttendanceMatrixViewState extends State<AttendanceMatrixView> {
 
     final dayVisits = <SiteVisitRecord>[];
     final seenVisitKeys = <String>{};
-    for (final v in [
-      if (empUuid.isNotEmpty) ...?siteVisitMap['uuid_${empUuid}_$dateStr'],
-      if (empCodeUpper.isNotEmpty) ...?siteVisitMap['${empCodeUpper}_$dateStr'],
-      if (emp.id > 0) ...?siteVisitMap['${emp.id}_$dateStr'],
-      if (empNum > 0 && empNum != emp.id) ...?siteVisitMap['${empNum}_$dateStr'],
-      if (empNameLower.isNotEmpty) ...?siteVisitMap['${empNameLower}_$dateStr'],
-    ]) {
+    final candidateVisits = <SiteVisitRecord>[
+      if (empUuid.isNotEmpty) ...?siteVisitUuidMap['${empUuid}_$dateStr'],
+      for (final v in siteVisitsByDate[dateStr] ?? const <SiteVisitRecord>[])
+        if (AttendanceStatusHelper.matchesEmployeeIdentity(
+          employee: emp,
+          candidateUuid: v.employeeUuid,
+          candidateCode: v.employeeCode,
+          candidateId: v.employeeId,
+          candidateName: v.employeeName,
+        ))
+          v,
+    ];
+    for (final v in candidateVisits) {
       final vKey = v.id > 0 ? 'id_${v.id}' : '${v.siteName}_${v.visitTime}';
       if (seenVisitKeys.add(vKey)) dayVisits.add(v);
     }
 
     final dayOD = <OnDutyAssignment>[];
     final seenOdKeys = <String>{};
-    for (final od in [
-      if (empUuid.isNotEmpty) ...?odMap['uuid_${empUuid}_$dateStr'],
-      if (empCodeUpper.isNotEmpty) ...?odMap['${empCodeUpper}_$dateStr'],
-      if (emp.id > 0) ...?odMap['${emp.id}_$dateStr'],
-      if (empNum > 0 && empNum != emp.id) ...?odMap['${empNum}_$dateStr'],
-      if (empNameLower.isNotEmpty) ...?odMap['${empNameLower}_$dateStr'],
-    ]) {
+    final candidateOds = <OnDutyAssignment>[
+      if (empUuid.isNotEmpty) ...?odUuidMap['${empUuid}_$dateStr'],
+      for (final od in odByDate[dateStr] ?? const <OnDutyAssignment>[])
+        if (AttendanceStatusHelper.matchesEmployeeIdentity(
+          employee: emp,
+          candidateUuid: od.employeeUuid,
+          candidateCode: od.employeeCode ?? '',
+          candidateId: od.employeeId,
+          candidateName: od.employeeName,
+        ))
+          od,
+    ];
+    for (final od in candidateOds) {
       final oKey = od.id > 0 ? 'id_${od.id}' : '${od.date}_${od.purpose}';
       if (seenOdKeys.add(oKey)) dayOD.add(od);
     }

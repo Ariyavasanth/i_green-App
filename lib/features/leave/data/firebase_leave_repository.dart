@@ -194,6 +194,37 @@ class FirebaseLeaveRepository implements LeaveRepository {
     return (data?['employee_uuid'] ?? '').toString().trim();
   }
 
+  String _extractDocCode(Map<String, dynamic> data) {
+    final c1 = (data['employee_code'] ?? '').toString().trim().toUpperCase();
+    if (c1.isNotEmpty) return c1;
+    return (data['employee_custom_id'] ?? '').toString().trim().toUpperCase();
+  }
+
+  bool _matchesLeaveTarget(
+    Map<String, dynamic> data, {
+    String targetUuid = '',
+    String targetCode = '',
+  }) {
+    final docUuid = (data['employee_uuid'] ?? '').toString().trim();
+    if (targetUuid.isNotEmpty && docUuid.isNotEmpty) {
+      return docUuid == targetUuid;
+    }
+
+    final docCode = _extractDocCode(data);
+    if (targetCode.isNotEmpty && docCode.isNotEmpty) {
+      if (docCode == targetCode) return true;
+      final tPrefix = targetCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      final dPrefix = docCode.replaceAll(RegExp(r'[^A-Z]'), '');
+      if (tPrefix.isNotEmpty && dPrefix.isNotEmpty && tPrefix != dPrefix) {
+        return false;
+      }
+      final tDigits = targetCode.replaceAll(RegExp(r'\D'), '');
+      final dDigits = docCode.replaceAll(RegExp(r'\D'), '');
+      return tDigits.isNotEmpty && tDigits == dDigits;
+    }
+    return true;
+  }
+
   @override
   Future<List<LeaveRequest>> getLeaveRequests(
     int employeeId, {
@@ -219,13 +250,11 @@ class FirebaseLeaveRepository implements LeaveRepository {
             .where('employee_id', isEqualTo: employeeId)
             .get();
         for (final d in snap.docs) {
-          final data = d.data();
-          final docUuid = (data['employee_uuid'] ?? '').toString().trim();
-          final docCode = (data['employee_custom_id'] ?? data['employee_code'] ?? '').toString().trim().toUpperCase();
-          if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
-            continue;
-          }
-          if (targetCode.isNotEmpty && docCode.isNotEmpty && docCode != targetCode) {
+          if (!_matchesLeaveTarget(
+            d.data(),
+            targetUuid: targetUuid,
+            targetCode: targetCode,
+          )) {
             continue;
           }
           docsById.putIfAbsent(d.id, () => d);
@@ -503,8 +532,18 @@ class FirebaseLeaveRepository implements LeaveRepository {
     // 2. Restore leave balance if paid leave days were previously approved
     if (req.approvedDates.isNotEmpty) {
       final requestLeaveType = req.leaveType.startsWith('Permission') ? 'Permission' : req.leaveType;
-      final balance = await getLeaveBalance(req.employeeId, requestLeaveType);
-      final balanceDocRef = await _findBalanceDocRef(req.employeeId, requestLeaveType);
+      final balance = await getLeaveBalance(
+        req.employeeId,
+        requestLeaveType,
+        employeeUuid: req.employeeUuid,
+        employeeCode: req.employeeCustomId,
+      );
+      final balanceDocRef = await _findBalanceDocRef(
+        req.employeeId,
+        requestLeaveType,
+        employeeUuid: req.employeeUuid,
+        employeeCode: req.employeeCustomId,
+      );
 
       if (balanceDocRef != null) {
         final double restoredCount = req.approvedDates.length.toDouble();
@@ -606,6 +645,7 @@ class FirebaseLeaveRepository implements LeaveRepository {
         req.employeeId,
         requestLeaveType,
         employeeUuid: resolvedUuid,
+        employeeCode: req.employeeCustomId,
       );
 
       if (balanceDocRef != null && approvedDates.isNotEmpty) {
@@ -652,6 +692,7 @@ class FirebaseLeaveRepository implements LeaveRepository {
         req.employeeId,
         requestLeaveType,
         employeeUuid: resolvedUuid,
+        employeeCode: req.employeeCustomId,
       );
 
       if (approvalMode == 'all_paid') {
@@ -823,6 +864,7 @@ class FirebaseLeaveRepository implements LeaveRepository {
     String? employeeCode,
   }) async {
     final targetUuid = (employeeUuid ?? '').trim();
+    final targetCode = (employeeCode ?? '').trim().toUpperCase();
     final docsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
     if (targetUuid.isNotEmpty) {
       final uuidSnap = await _balancesRef
@@ -837,8 +879,11 @@ class FirebaseLeaveRepository implements LeaveRepository {
           .where('employee_id', isEqualTo: employeeId)
           .get();
       for (final d in snap.docs) {
-        final docUuid = (d.data()['employee_uuid'] ?? '').toString().trim();
-        if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
+        if (!_matchesLeaveTarget(
+          d.data(),
+          targetUuid: targetUuid,
+          targetCode: targetCode,
+        )) {
           continue;
         }
         docsById.putIfAbsent(d.id, () => d);
@@ -859,6 +904,7 @@ class FirebaseLeaveRepository implements LeaveRepository {
       employeeUuid: employeeUuid ?? '',
       employeeCode: employeeCode ?? '',
     );
+    final targetCode = (employeeCode ?? '').trim().toUpperCase();
 
     if (targetUuid.isNotEmpty) {
       final uuidSnap = await _balancesRef
@@ -877,25 +923,38 @@ class FirebaseLeaveRepository implements LeaveRepository {
         .get();
 
     for (final d in snap.docs) {
-      final docUuid = (d.data()['employee_uuid'] ?? '').toString().trim();
-      if (targetUuid.isEmpty || docUuid.isEmpty || docUuid == targetUuid) {
+      if (_matchesLeaveTarget(
+        d.data(),
+        targetUuid: targetUuid,
+        targetCode: targetCode,
+      )) {
         return _balanceFromDoc(d.data(), d.id);
       }
     }
 
-    // 1. Check for employee override first
+    // 1. Check for employee override first (filtered by UUID / code)
     final overrideSnap = await _overridesRef
         .where('employee_id', isEqualTo: employeeId)
         .where('leave_type', isEqualTo: leaveType)
-        .limit(1)
         .get();
+    QueryDocumentSnapshot<Map<String, dynamic>>? matchedOverride;
+    for (final d in overrideSnap.docs) {
+      if (_matchesLeaveTarget(
+        d.data(),
+        targetUuid: targetUuid,
+        targetCode: targetCode,
+      )) {
+        matchedOverride = d;
+        break;
+      }
+    }
 
     double allowed = 12.0;
     String freq = 'Monthly';
     String effDate = '';
 
-    if (overrideSnap.docs.isNotEmpty) {
-      allowed = (overrideSnap.docs.first.data()['override_days'] as num?)?.toDouble() ?? 12.0;
+    if (matchedOverride != null) {
+      allowed = (matchedOverride.data()['override_days'] as num?)?.toDouble() ?? 12.0;
     } else {
       // 2. Check leave_types policy allocation
       final typeDocId = leaveType.replaceAll(' ', '_').toLowerCase();
@@ -946,8 +1005,10 @@ class FirebaseLeaveRepository implements LeaveRepository {
     int employeeId,
     String leaveType, {
     String? employeeUuid,
+    String? employeeCode,
   }) async {
     final targetUuid = (employeeUuid ?? '').trim();
+    final targetCode = (employeeCode ?? '').trim().toUpperCase();
     final typeKey = leaveType.replaceAll(' ', '_').toLowerCase();
     if (targetUuid.isNotEmpty) {
       final uuidDirect = await _balancesRef.doc('${targetUuid}_$typeKey').get();
@@ -960,12 +1021,15 @@ class FirebaseLeaveRepository implements LeaveRepository {
       if (uuidSnap.docs.isNotEmpty) return uuidSnap.docs.first.reference;
     }
 
-    // Try deterministic legacy doc ID
+    // Try deterministic legacy doc ID (only if UUID and code do not conflict)
     final docId = '${employeeId}_$typeKey';
     final directDoc = await _balancesRef.doc(docId).get();
     if (directDoc.exists) {
-      final docUuid = (directDoc.data()?['employee_uuid'] ?? '').toString().trim();
-      if (targetUuid.isEmpty || docUuid.isEmpty || docUuid == targetUuid) {
+      if (_matchesLeaveTarget(
+        directDoc.data() ?? const {},
+        targetUuid: targetUuid,
+        targetCode: targetCode,
+      )) {
         return directDoc.reference;
       }
     }
@@ -976,8 +1040,11 @@ class FirebaseLeaveRepository implements LeaveRepository {
         .where('leave_type', isEqualTo: leaveType)
         .get();
     for (final d in snap.docs) {
-      final docUuid = (d.data()['employee_uuid'] ?? '').toString().trim();
-      if (targetUuid.isEmpty || docUuid.isEmpty || docUuid == targetUuid) {
+      if (_matchesLeaveTarget(
+        d.data(),
+        targetUuid: targetUuid,
+        targetCode: targetCode,
+      )) {
         return d.reference;
       }
     }
@@ -1133,17 +1200,11 @@ class FirebaseLeaveRepository implements LeaveRepository {
       );
     } catch (_) {}
 
-    bool matchesEmpDoc(Map<String, dynamic> d) {
-      final docUuid = (d['employee_uuid'] ?? '').toString().trim();
-      final docCode = (d['employee_code'] ?? '').toString().trim().toUpperCase();
-      if (resolvedUuid.isNotEmpty && docUuid.isNotEmpty) {
-        return docUuid == resolvedUuid;
-      }
-      if (resolvedCode.isNotEmpty && docCode.isNotEmpty) {
-        return docCode == resolvedCode;
-      }
-      return true;
-    }
+    bool matchesEmpDoc(Map<String, dynamic> d) => _matchesLeaveTarget(
+          d,
+          targetUuid: resolvedUuid,
+          targetCode: resolvedCode,
+        );
 
     List<OnDutyAssignment> odAssignments = [];
     try {

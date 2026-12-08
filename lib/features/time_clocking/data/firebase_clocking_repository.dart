@@ -27,6 +27,11 @@ class FirebaseClockingRepository implements ClockingRepository {
     final docStr = (docEmpId ?? '').toString().trim().toLowerCase();
     if (docStr.isEmpty) return false;
     if (docStr == t) return true;
+    final tPrefix = t.replaceAll(RegExp(r'[^a-z]'), '');
+    final docPrefix = docStr.replaceAll(RegExp(r'[^a-z]'), '');
+    if (tPrefix.isNotEmpty && docPrefix.isNotEmpty && tPrefix != docPrefix) {
+      return false;
+    }
     final tDigits = t.replaceAll(RegExp(r'\D'), '');
     final docDigits = docStr.replaceAll(RegExp(r'\D'), '');
     if (tDigits.isNotEmpty && tDigits == docDigits) return true;
@@ -69,6 +74,10 @@ class FirebaseClockingRepository implements ClockingRepository {
     final docUuid = (data['employee_uuid'] ?? '').toString().trim();
     if (cleanUuid.isNotEmpty && docUuid.isNotEmpty) {
       return docUuid == cleanUuid;
+    }
+    final docCode = (data['employee_code'] ?? '').toString().trim();
+    if (targetEmpId != null && targetEmpId.trim().isNotEmpty && docCode.isNotEmpty) {
+      return _matchesEmployee(docCode, targetEmpId);
     }
     return _matchesEmployee(data['employee_id'], targetEmpId);
   }

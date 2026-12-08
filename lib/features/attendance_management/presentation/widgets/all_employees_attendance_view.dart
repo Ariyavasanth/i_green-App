@@ -91,40 +91,26 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
   int _currentPage = 1;
   int _rowsPerPage = 10;
 
-  final Map<String, AttendanceRecord> _officeRecordsByEmpDate = {};
-  final Map<String, List<SiteVisitRecord>> _siteVisitsByEmpDate = {};
-  final Map<int, List<AttendanceRecord>> _monthlyOfficeRecordsByEmp = {};
-  final Map<int, List<SiteVisitRecord>> _monthlySiteVisitsByEmp = {};
+  final Map<String, AttendanceRecord> _officeRecordsByUuidDate = {};
+  final Map<String, List<AttendanceRecord>> _officeRecordsByDate = {};
+  final Map<String, List<SiteVisitRecord>> _siteVisitsByUuidDate = {};
+  final Map<String, List<SiteVisitRecord>> _siteVisitsByDate = {};
 
   void _rebuildIndices() {
-    _officeRecordsByEmpDate.clear();
-    _siteVisitsByEmpDate.clear();
-    _monthlyOfficeRecordsByEmp.clear();
-    _monthlySiteVisitsByEmp.clear();
+    _officeRecordsByUuidDate.clear();
+    _officeRecordsByDate.clear();
+    _siteVisitsByUuidDate.clear();
+    _siteVisitsByDate.clear();
 
     for (final r in widget.staticRecords) {
       final dt = _parseDate(r.date);
       if (dt == null) continue;
       final dateKey = '${dt.year}-${dt.month}-${dt.day}';
 
-      if (r.employeeUuid.isNotEmpty) {
-        _officeRecordsByEmpDate['uuid_${r.employeeUuid}_$dateKey'] = r;
+      if (r.employeeUuid.trim().isNotEmpty) {
+        _officeRecordsByUuidDate['${r.employeeUuid.trim()}_$dateKey'] = r;
       }
-      if (r.employeeId != 0) {
-        _officeRecordsByEmpDate['${r.employeeId}_$dateKey'] = r;
-      }
-      if (r.employeeCode.isNotEmpty) {
-        _officeRecordsByEmpDate['${r.employeeCode.trim().toUpperCase()}_$dateKey'] = r;
-      }
-      if (r.employeeName.trim().isNotEmpty) {
-        _officeRecordsByEmpDate['${r.employeeName.trim().toLowerCase()}_$dateKey'] = r;
-      }
-
-      if (dt.year == widget.focusedMonth.year && dt.month == widget.focusedMonth.month) {
-        if (r.employeeId != 0) {
-          _monthlyOfficeRecordsByEmp.putIfAbsent(r.employeeId, () => []).add(r);
-        }
-      }
+      _officeRecordsByDate.putIfAbsent(dateKey, () => []).add(r);
     }
 
     for (final v in widget.siteVisits) {
@@ -132,24 +118,10 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
       if (dt == null) continue;
       final dateKey = '${dt.year}-${dt.month}-${dt.day}';
 
-      if (v.employeeUuid.isNotEmpty) {
-        _siteVisitsByEmpDate.putIfAbsent('uuid_${v.employeeUuid}_$dateKey', () => []).add(v);
+      if (v.employeeUuid.trim().isNotEmpty) {
+        _siteVisitsByUuidDate.putIfAbsent('${v.employeeUuid.trim()}_$dateKey', () => []).add(v);
       }
-      if (v.employeeCode.isNotEmpty) {
-        _siteVisitsByEmpDate.putIfAbsent('${v.employeeCode.trim().toUpperCase()}_$dateKey', () => []).add(v);
-      }
-      if (v.employeeId != 0) {
-        _siteVisitsByEmpDate.putIfAbsent('${v.employeeId}_$dateKey', () => []).add(v);
-      }
-      if (v.employeeName.trim().isNotEmpty) {
-        _siteVisitsByEmpDate.putIfAbsent('${v.employeeName.trim().toLowerCase()}_$dateKey', () => []).add(v);
-      }
-
-      if (dt.year == widget.focusedMonth.year && dt.month == widget.focusedMonth.month) {
-        if (v.employeeId != 0) {
-          _monthlySiteVisitsByEmp.putIfAbsent(v.employeeId, () => []).add(v);
-        }
-      }
+      _siteVisitsByDate.putIfAbsent(dateKey, () => []).add(v);
     }
   }
 
@@ -228,35 +200,31 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
     final dateKey = '${date.year}-${date.month}-${date.day}';
     final empUuid = emp.employeeUuid.trim();
     if (empUuid.isNotEmpty) {
-      final r = _officeRecordsByEmpDate['uuid_${empUuid}_$dateKey'];
+      final r = _officeRecordsByUuidDate['${empUuid}_$dateKey'];
       if (r != null) return r;
     }
-    if (emp.employeeId.isNotEmpty) {
-      final r = _officeRecordsByEmpDate['${emp.employeeId.trim().toUpperCase()}_$dateKey'];
-      if (r != null) return r;
-    }
-    if (emp.id != 0) {
-      final r = _officeRecordsByEmpDate['${emp.id}_$dateKey'];
-      if (r != null) return r;
-    }
-    if (emp.fullName.trim().isNotEmpty) {
-      final r = _officeRecordsByEmpDate['${emp.fullName.trim().toLowerCase()}_$dateKey'];
-      if (r != null) return r;
+
+    for (final r in _officeRecordsByDate[dateKey] ?? const <AttendanceRecord>[]) {
+      if (AttendanceStatusHelper.matchesEmployeeIdentity(
+        employee: emp,
+        candidateUuid: r.employeeUuid,
+        candidateCode: r.employeeCode,
+        candidateId: r.employeeId,
+        candidateName: r.employeeName,
+      )) {
+        return r;
+      }
     }
 
     for (final r in widget.staticRecords) {
       if (!_isSameDay(r.date, date)) continue;
-      if (empUuid.isNotEmpty && r.employeeUuid.isNotEmpty && r.employeeUuid == empUuid) return r;
-      if (r.employeeCode.isNotEmpty && emp.employeeId.isNotEmpty &&
-          r.employeeCode.trim().toUpperCase() == emp.employeeId.trim().toUpperCase()) {
-        return r;
-      }
-      if (r.employeeId != 0 && r.employeeId == emp.id) return r;
-      final rNum = int.tryParse(r.employeeCode.replaceAll(RegExp(r'\D'), '')) ?? 0;
-      final empNum = int.tryParse(emp.employeeId.replaceAll(RegExp(r'\D'), '')) ?? 0;
-      if (rNum > 0 && empNum > 0 && rNum == empNum) return r;
-      if (r.employeeName.trim().isNotEmpty && emp.fullName.trim().isNotEmpty &&
-          r.employeeName.trim().toLowerCase() == emp.fullName.trim().toLowerCase()) {
+      if (AttendanceStatusHelper.matchesEmployeeIdentity(
+        employee: emp,
+        candidateUuid: r.employeeUuid,
+        candidateCode: r.employeeCode,
+        candidateId: r.employeeId,
+        candidateName: r.employeeName,
+      )) {
         return r;
       }
     }
@@ -267,40 +235,34 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
     final dateKey = '${date.year}-${date.month}-${date.day}';
     final empUuid = emp.employeeUuid.trim();
     if (empUuid.isNotEmpty) {
-      final list = _siteVisitsByEmpDate['uuid_${empUuid}_$dateKey'];
+      final list = _siteVisitsByUuidDate['${empUuid}_$dateKey'];
       if (list != null && list.isNotEmpty) return list;
     }
-    if (emp.employeeId.isNotEmpty) {
-      final list = _siteVisitsByEmpDate['${emp.employeeId.trim().toUpperCase()}_$dateKey'];
-      if (list != null && list.isNotEmpty) return list;
-    }
-    if (emp.id != 0) {
-      final list = _siteVisitsByEmpDate['${emp.id}_$dateKey'];
-      if (list != null && list.isNotEmpty) return list;
-    }
-    if (emp.fullName.trim().isNotEmpty) {
-      final list = _siteVisitsByEmpDate['${emp.fullName.trim().toLowerCase()}_$dateKey'];
-      if (list != null && list.isNotEmpty) return list;
+
+    final indexed = _siteVisitsByDate[dateKey];
+    if (indexed != null && indexed.isNotEmpty) {
+      final matches = indexed
+          .where((v) => AttendanceStatusHelper.matchesEmployeeIdentity(
+                employee: emp,
+                candidateUuid: v.employeeUuid,
+                candidateCode: v.employeeCode,
+                candidateId: v.employeeId,
+                candidateName: v.employeeName,
+              ))
+          .toList();
+      if (matches.isNotEmpty) return matches;
     }
 
     final list = <SiteVisitRecord>[];
     for (final v in widget.siteVisits) {
       if (!_isSameDay(v.visitDate, date)) continue;
-      if (empUuid.isNotEmpty && v.employeeUuid.isNotEmpty && v.employeeUuid == empUuid) {
-        list.add(v);
-        continue;
-      }
-      if (emp.employeeId.isNotEmpty && v.employeeCode.isNotEmpty &&
-          v.employeeCode.trim().toUpperCase() == emp.employeeId.trim().toUpperCase()) {
-        list.add(v);
-        continue;
-      }
-      if (v.employeeId != 0 && v.employeeId == emp.id) {
-        list.add(v);
-        continue;
-      }
-      if (v.employeeName.trim().isNotEmpty && emp.fullName.trim().isNotEmpty &&
-          v.employeeName.trim().toLowerCase() == emp.fullName.trim().toLowerCase()) {
+      if (AttendanceStatusHelper.matchesEmployeeIdentity(
+        employee: emp,
+        candidateUuid: v.employeeUuid,
+        candidateCode: v.employeeCode,
+        candidateId: v.employeeId,
+        candidateName: v.employeeName,
+      )) {
         list.add(v);
       }
     }
@@ -308,24 +270,16 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
   }
 
   List<AttendanceRecord> _getMonthlyOfficeRecords(Employee emp) {
-    final empUuid = emp.employeeUuid.trim();
     final list = <AttendanceRecord>[];
     for (final r in widget.staticRecords) {
       if (!_isSameMonth(r.date, widget.focusedMonth)) continue;
-      if (empUuid.isNotEmpty && r.employeeUuid.isNotEmpty) {
-        if (r.employeeUuid == empUuid) list.add(r);
-        continue;
-      }
-      final rNum = int.tryParse(r.employeeCode.replaceAll(RegExp(r'\D'), '')) ?? 0;
-      final empNum = int.tryParse(emp.employeeId.replaceAll(RegExp(r'\D'), '')) ?? 0;
-      final isNumMatch = (rNum > 0 && empNum > 0 && rNum == empNum);
-
-      if ((r.employeeId != 0 && r.employeeId == emp.id) ||
-          isNumMatch ||
-          (r.employeeCode.isNotEmpty && emp.employeeId.isNotEmpty &&
-              r.employeeCode.trim().toUpperCase() == emp.employeeId.trim().toUpperCase()) ||
-          (r.employeeName.trim().isNotEmpty && emp.fullName.trim().isNotEmpty &&
-              r.employeeName.trim().toLowerCase() == emp.fullName.trim().toLowerCase())) {
+      if (AttendanceStatusHelper.matchesEmployeeIdentity(
+        employee: emp,
+        candidateUuid: r.employeeUuid,
+        candidateCode: r.employeeCode,
+        candidateId: r.employeeId,
+        candidateName: r.employeeName,
+      )) {
         list.add(r);
       }
     }
@@ -333,19 +287,16 @@ class _AllEmployeesAttendanceViewState extends State<AllEmployeesAttendanceView>
   }
 
   List<SiteVisitRecord> _getMonthlySiteVisits(Employee emp) {
-    final empUuid = emp.employeeUuid.trim();
     final list = <SiteVisitRecord>[];
     for (final v in widget.siteVisits) {
       if (!_isSameMonth(v.visitDate, widget.focusedMonth)) continue;
-      if (empUuid.isNotEmpty && v.employeeUuid.isNotEmpty) {
-        if (v.employeeUuid == empUuid) list.add(v);
-        continue;
-      }
-      if ((v.employeeCode.isNotEmpty && emp.employeeId.isNotEmpty &&
-              v.employeeCode.trim().toUpperCase() == emp.employeeId.trim().toUpperCase()) ||
-          (v.employeeId != 0 && v.employeeId == emp.id) ||
-          (v.employeeName.trim().isNotEmpty && emp.fullName.trim().isNotEmpty &&
-              v.employeeName.trim().toLowerCase() == emp.fullName.trim().toLowerCase())) {
+      if (AttendanceStatusHelper.matchesEmployeeIdentity(
+        employee: emp,
+        candidateUuid: v.employeeUuid,
+        candidateCode: v.employeeCode,
+        candidateId: v.employeeId,
+        candidateName: v.employeeName,
+      )) {
         list.add(v);
       }
     }
