@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:http/http.dart' as http;
 
+import '../../../core/storage/auth_session_storage.dart';
 import '../../employee/domain/employee.dart';
 import '../domain/auth_session.dart';
 import '../domain/authentication_repository.dart';
@@ -10,23 +13,52 @@ import '../services/jwt_service.dart';
 import '../services/password_security_service.dart';
 
 class FirebaseAuthenticationRepository implements AuthenticationRepository {
-  final FirebaseFirestore? _customFirestore;
+  static const String defaultFunctionsBaseUrl =
+      'https://us-central1-i-green-tech.cloudfunctions.net';
+  static const Duration accessTokenTtl = Duration(minutes: 15);
+  static const Duration refreshTokenTtl = Duration(days: 7);
+  static const Duration _requestTimeout = Duration(seconds: 15);
+
+  final String _functionsBaseUrl;
+  final http.Client? _httpClient;
+  final AuthSessionStorage? _sessionStorage;
   final bool _isInMemory;
   final List<Map<String, dynamic>> _memoryEmployees;
   final Map<String, Map<String, dynamic>> _memorySessions = {};
-
-  static const Duration accessTokenTtl = Duration(minutes: 15);
-  static const Duration refreshTokenTtl = Duration(days: 7);
+  final Map<String, _InMemorySecretEntry> _memorySecrets = {};
+  late final String _inMemoryEphemeralKey;
 
   FirebaseAuthenticationRepository({
-    FirebaseFirestore? firestore,
+    String functionsBaseUrl = defaultFunctionsBaseUrl,
+    http.Client? httpClient,
+    AuthSessionStorage? sessionStorage,
     bool isInMemory = false,
     List<Employee>? seedEmployees,
-  }) : _customFirestore = firestore,
+  }) : _functionsBaseUrl = functionsBaseUrl.replaceAll(RegExp(r'/+$'), ''),
+       _httpClient = httpClient,
+       _sessionStorage = sessionStorage,
        _isInMemory = isInMemory,
        _memoryEmployees = (seedEmployees ?? const [])
            .map((e) => e.toMap())
-           .toList();
+           .toList() {
+    _inMemoryEphemeralKey = PasswordSecurityService.generateOpaqueToken(
+      byteLength: 32,
+    );
+    for (final emp in seedEmployees ?? const <Employee>[]) {
+      final key = (emp.employeeId.isNotEmpty ? emp.employeeId : emp.emailAddress)
+          .trim()
+          .toUpperCase();
+      if (key.isEmpty) continue;
+      if (emp.temporaryPassword.isNotEmpty) {
+        _setInMemorySecret(key, emp.temporaryPassword);
+      } else if (emp.passwordHash.isNotEmpty) {
+        _memorySecrets[key] = _InMemorySecretEntry(
+          hash: emp.passwordHash,
+          plainForTest: null,
+        );
+      }
+    }
+  }
 
   static bool _hasFirebaseApp() {
     try {
@@ -36,223 +68,94 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     }
   }
 
-  bool get isInMemory =>
-      _isInMemory || (_customFirestore == null && !_hasFirebaseApp());
+  bool get isInMemory => _isInMemory || !_hasFirebaseApp();
 
-  FirebaseFirestore get _firestore =>
-      _customFirestore ?? FirebaseFirestore.instance;
+  void _setInMemorySecret(String key, String password) {
+    final salt = PasswordSecurityService.generateOpaqueToken(byteLength: 16);
+    final digest = PasswordSecurityService.sha256Hex('$salt:$password');
+    _memorySecrets[key] = _InMemorySecretEntry(
+      hash: 'mem_sha256\$$salt\$$digest',
+      plainForTest: password,
+    );
+  }
 
-  CollectionReference<Map<String, dynamic>> get _employeesRef =>
-      _firestore.collection('employees');
+  bool _verifyInMemorySecret(String key, String password) {
+    final entry = _memorySecrets[key];
+    if (entry == null) return false;
+    if (entry.hash.startsWith('mem_sha256\$')) {
+      final parts = entry.hash.split('\$');
+      if (parts.length != 3) return false;
+      final expected = PasswordSecurityService.sha256Hex('${parts[1]}:$password');
+      return PasswordSecurityService.constantTimeStringEquals(expected, parts[2]);
+    }
+    return false;
+  }
 
-  CollectionReference<Map<String, dynamic>> get _sessionsRef =>
-      _firestore.collection('auth_sessions');
+  Future<({int statusCode, Map<String, dynamic> body})> _postJson(
+    String endpointName,
+    Map<String, dynamic> payload, {
+    String? bearerToken,
+  }) async {
+    final client = _httpClient ?? http.Client();
+    final uri = Uri.parse('$_functionsBaseUrl/$endpointName');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (bearerToken != null && bearerToken.isNotEmpty)
+        'Authorization': 'Bearer $bearerToken',
+    };
+
+    try {
+      final response = await client
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(_requestTimeout);
+      Map<String, dynamic> decoded = const {};
+      if (response.body.trim().isNotEmpty) {
+        final raw = jsonDecode(response.body);
+        if (raw is Map<String, dynamic>) {
+          decoded = raw;
+        } else if (raw is Map) {
+          decoded = Map<String, dynamic>.from(raw);
+        }
+      }
+      return (statusCode: response.statusCode, body: decoded);
+    } finally {
+      if (_httpClient == null) {
+        client.close();
+      }
+    }
+  }
+
+  Future<String?> _resolveAccessToken([String? explicitToken]) async {
+    if (explicitToken != null && explicitToken.trim().isNotEmpty) {
+      return explicitToken.trim();
+    }
+    final stored = _sessionStorage?.readAuthSession();
+    if (stored == null || stored.revoked || stored.isRefreshTokenExpired()) {
+      return null;
+    }
+    if (!stored.isAccessTokenExpired(skew: const Duration(seconds: 30))) {
+      return stored.accessToken;
+    }
+    final refreshed = await refreshSession(
+      sessionId: stored.sessionId,
+      refreshToken: stored.refreshToken,
+    );
+    if (refreshed != null) {
+      await _sessionStorage?.writeAuthSession(refreshed);
+      return refreshed.accessToken;
+    }
+    return null;
+  }
 
   @override
   Future<void> requestOtp(String email) async {
-    // Immediate return without artificial delay
-  }
-
-  Future<DocumentSnapshot<Map<String, dynamic>>?> _getDocFast(
-    DocumentReference<Map<String, dynamic>> ref,
-  ) async {
-    try {
-      final cacheSnap = await ref
-          .get(const GetOptions(source: Source.cache))
-          .timeout(const Duration(milliseconds: 300));
-      if (cacheSnap.exists && cacheSnap.data() != null) return cacheSnap;
-    } catch (_) {}
-
-    try {
-      return await ref.get().timeout(const Duration(seconds: 4));
-    } catch (_) {
-      try {
-        return await ref.get(const GetOptions(source: Source.cache));
-      } catch (_) {
-        return null;
-      }
-    }
-  }
-
-  Future<QuerySnapshot<Map<String, dynamic>>?> _getQueryFast(
-    Query<Map<String, dynamic>> query,
-  ) async {
-    try {
-      final cacheSnap = await query
-          .get(const GetOptions(source: Source.cache))
-          .timeout(const Duration(milliseconds: 300));
-      if (cacheSnap.docs.isNotEmpty) return cacheSnap;
-    } catch (_) {}
-
-    try {
-      return await query.get().timeout(const Duration(seconds: 4));
-    } catch (_) {
-      try {
-        return await query.get(const GetOptions(source: Source.cache));
-      } catch (_) {
-        return null;
-      }
-    }
+    // Password authentication is used instead of OTP.
   }
 
   static bool _isAdminAlias(String cleanIdentifier) {
     return cleanIdentifier == 'admin' ||
         cleanIdentifier == 'super admin' ||
         cleanIdentifier == 'superadmin';
-  }
-
-  Future<List<Map<String, dynamic>>> _findCandidateEmployees(
-    String cleanIdentifier,
-  ) async {
-    final isAdminAlias = _isAdminAlias(cleanIdentifier);
-
-    if (isInMemory) {
-      final matched = <Map<String, dynamic>>[];
-      for (final data in _memoryEmployees) {
-        final dbEmail =
-            (data['email_address'] as String?)?.trim().toLowerCase() ?? '';
-        final dbEmpId =
-            (data['employee_id'] as String?)?.trim().toLowerCase() ?? '';
-        final dbUserName =
-            (data['user_name'] as String?)?.trim().toLowerCase() ?? '';
-        final dbFirstName =
-            (data['first_name'] as String?)?.trim().toLowerCase() ?? '';
-        final userType =
-            (data['user_type'] as String?)?.trim().toUpperCase() ?? '';
-        final isSuper =
-            data['is_super_admin'] == true ||
-            userType == 'SUPER ADMIN' ||
-            userType == 'SUPER_ADMIN';
-
-        if (dbEmail == cleanIdentifier ||
-            dbEmpId == cleanIdentifier ||
-            dbUserName == cleanIdentifier ||
-            dbFirstName == cleanIdentifier ||
-            (isAdminAlias && isSuper)) {
-          matched.add(data);
-        }
-      }
-      return matched;
-    }
-
-    final candidates = <Map<String, dynamic>>[];
-
-    // 1. Direct super admin lookup
-    if (isAdminAlias) {
-      final q = await _getQueryFast(
-        _employeesRef.where('is_super_admin', isEqualTo: true).limit(1),
-      );
-      if (q != null && q.docs.isNotEmpty) {
-        candidates.add(q.docs.first.data());
-      } else {
-        final q2 = await _getQueryFast(
-          _employeesRef.where('user_type', isEqualTo: 'SUPER ADMIN').limit(1),
-        );
-        if (q2 != null && q2.docs.isNotEmpty) {
-          candidates.add(q2.docs.first.data());
-        }
-      }
-    }
-
-    // 2. Direct document ID lookup (e.g. EMP-0001, doc id)
-    if (candidates.isEmpty) {
-      final docSnap = await _getDocFast(
-        _employeesRef.doc(cleanIdentifier.toUpperCase()),
-      );
-      if (docSnap != null && docSnap.exists && docSnap.data() != null) {
-        candidates.add(docSnap.data()!);
-      }
-    }
-
-    // 3. Email query
-    if (candidates.isEmpty && cleanIdentifier.contains('@')) {
-      final emailSnap = await _getQueryFast(
-        _employeesRef
-            .where('email_address', isEqualTo: cleanIdentifier)
-            .limit(1),
-      );
-      if (emailSnap != null && emailSnap.docs.isNotEmpty) {
-        candidates.add(emailSnap.docs.first.data());
-      }
-    }
-
-    // 4. Employee ID query
-    if (candidates.isEmpty) {
-      final empIdSnap = await _getQueryFast(
-        _employeesRef
-            .where('employee_id', isEqualTo: cleanIdentifier.toUpperCase())
-            .limit(1),
-      );
-      if (empIdSnap != null && empIdSnap.docs.isNotEmpty) {
-        candidates.add(empIdSnap.docs.first.data());
-      }
-    }
-
-    // 5. Fallback scan
-    if (candidates.isEmpty) {
-      final allSnap = await _getQueryFast(_employeesRef);
-      if (allSnap != null) {
-        for (final doc in allSnap.docs) {
-          final data = doc.data();
-          final dbEmail =
-              (data['email_address'] as String?)?.trim().toLowerCase() ?? '';
-          final dbEmpId =
-              (data['employee_id'] as String?)?.trim().toLowerCase() ?? '';
-          final docId = doc.id.trim().toLowerCase();
-          final dbUserName =
-              (data['user_name'] as String?)?.trim().toLowerCase() ?? '';
-          final dbFirstName =
-              (data['first_name'] as String?)?.trim().toLowerCase() ?? '';
-          final isSuperMatch =
-              isAdminAlias &&
-              (dbEmpId == 'emp-001' ||
-                  (data['user_type'] as String?)?.trim().toUpperCase() ==
-                      'SUPER ADMIN');
-
-          if (dbEmail == cleanIdentifier ||
-              dbEmpId == cleanIdentifier ||
-              docId == cleanIdentifier ||
-              dbUserName == cleanIdentifier ||
-              dbFirstName == cleanIdentifier ||
-              isSuperMatch) {
-            candidates.add(data);
-            break;
-          }
-        }
-      }
-    }
-
-    return candidates;
-  }
-
-  bool _verifyEmployeePassword(Map<String, dynamic> data, String password) {
-    final status = (data['status'] as String?)?.trim().toLowerCase() ?? '';
-    if (status == 'inactive' || status == 'terminated' || status == 'exited') {
-      return false;
-    }
-
-    final passwordHash = (data['password_hash'] as String?)?.trim() ?? '';
-    if (passwordHash.isNotEmpty) {
-      return PasswordSecurityService.verifyPassword(password, passwordHash);
-    }
-
-    // Legacy fallback for pre-Phase 1 records without password_hash
-    final savedPassword =
-        (data['temporary_password'] as String?)?.trim() ?? '';
-    if (savedPassword.isNotEmpty && savedPassword == password) {
-      return true;
-    }
-
-    // Bootstrap super admin fallback when no hash/password exists
-    final userType =
-        (data['user_type'] as String?)?.trim().toUpperCase() ?? '';
-    if (userType == 'SUPER ADMIN' || userType == 'SUPER_ADMIN') {
-      if (password == 'admin123' || password == 'Admin@123') {
-        return true;
-      }
-    }
-
-    return false;
   }
 
   List<String> _extractPermissions(Map<String, dynamic> data) {
@@ -263,7 +166,44 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     return const <String>[];
   }
 
-  AuthSession _issueSessionForEmployeeData(
+  String _signInMemoryTestJwt({
+    required String subject,
+    required String email,
+    required String role,
+    required bool isSuperAdmin,
+    required List<String> permissions,
+    required String sessionId,
+    required DateTime now,
+  }) {
+    String b64Url(List<int> bytes) =>
+        base64UrlEncode(bytes).replaceAll('=', '');
+    final header = b64Url(utf8.encode(jsonEncode({'alg': 'HS256', 'typ': 'JWT'})));
+    final payload = b64Url(
+      utf8.encode(
+        jsonEncode({
+          'sub': subject,
+          'email': email,
+          'role': role,
+          'is_super_admin': isSuperAdmin,
+          'permissions': permissions,
+          'sid': sessionId,
+          'type': 'access',
+          'iat': now.millisecondsSinceEpoch ~/ 1000,
+          'exp': now.add(accessTokenTtl).millisecondsSinceEpoch ~/ 1000,
+          'jti': PasswordSecurityService.generateOpaqueToken(byteLength: 12),
+        }),
+      ),
+    );
+    final input = '$header.$payload';
+    final sig = b64Url(
+      Hmac(sha256, utf8.encode(_inMemoryEphemeralKey))
+          .convert(utf8.encode(input))
+          .bytes,
+    );
+    return '$input.$sig';
+  }
+
+  AuthSession _issueInMemorySession(
     Map<String, dynamic> data, {
     required String sessionId,
     required String refreshToken,
@@ -281,17 +221,13 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
         upperType == 'SUPER_ADMIN';
     final permissions = _extractPermissions(data);
 
-    final accessExpiresAt = now.add(accessTokenTtl);
-    final refreshExpiresAt = now.add(refreshTokenTtl);
-
-    final accessToken = JwtService.signAccessToken(
+    final accessToken = _signInMemoryTestJwt(
       subject: empId.isNotEmpty ? empId : email,
       email: email,
       role: userType,
       isSuperAdmin: isSuperAdmin,
       permissions: permissions,
       sessionId: sessionId,
-      ttl: accessTokenTtl,
       now: now,
     );
 
@@ -303,8 +239,8 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
       userType: userType,
       accessToken: accessToken,
       refreshToken: refreshToken,
-      accessTokenExpiresAt: accessExpiresAt,
-      refreshTokenExpiresAt: refreshExpiresAt,
+      accessTokenExpiresAt: now.add(accessTokenTtl),
+      refreshTokenExpiresAt: now.add(refreshTokenTtl),
       revoked: false,
       createdAt: now,
       lastRefreshedAt: now,
@@ -342,39 +278,46 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     required String password,
     String platform = '',
   }) async {
-    final cleanId = identifier.trim().toLowerCase();
+    final cleanId = identifier.trim();
     final cleanPass = password.trim();
     if (cleanId.isEmpty || cleanPass.isEmpty) return null;
 
-    final now = DateTime.now().toUtc();
-    final isAdminAlias = _isAdminAlias(cleanId);
-
-    try {
-      final candidates = await _findCandidateEmployees(cleanId);
+    if (isInMemory) {
+      final lowerId = cleanId.toLowerCase();
+      final isAdminAlias = _isAdminAlias(lowerId);
       Map<String, dynamic>? matched;
-      for (final data in candidates) {
-        if (_verifyEmployeePassword(data, cleanPass)) {
-          matched = data;
-          break;
+
+      for (final data in _memoryEmployees) {
+        final status = (data['status'] as String?)?.trim().toLowerCase() ?? '';
+        if (status == 'inactive' || status == 'terminated' || status == 'exited') {
+          continue;
+        }
+        final dbEmail =
+            (data['email_address'] as String?)?.trim().toLowerCase() ?? '';
+        final dbEmpId =
+            (data['employee_id'] as String?)?.trim().toLowerCase() ?? '';
+        final userType =
+            (data['user_type'] as String?)?.trim().toUpperCase() ?? '';
+        final isSuper =
+            data['is_super_admin'] == true ||
+            userType == 'SUPER ADMIN' ||
+            userType == 'SUPER_ADMIN';
+
+        if (dbEmail == lowerId ||
+            dbEmpId == lowerId ||
+            (isAdminAlias && isSuper)) {
+          final key = dbEmpId.isNotEmpty
+              ? dbEmpId.toUpperCase()
+              : dbEmail.toUpperCase();
+          if (_verifyInMemorySecret(key, cleanPass)) {
+            matched = data;
+            break;
+          }
         }
       }
-
-      // Bootstrap fallback if Firestore has no super admin record yet
-      if (matched == null &&
-          isAdminAlias &&
-          (cleanPass == 'admin123' || cleanPass == 'Admin@123')) {
-        matched = {
-          'employee_id': 'EMP-0001',
-          'employee_uid': 'EMP-0001',
-          'email_address': 'admin@company.com',
-          'user_type': 'Super Admin',
-          'is_super_admin': true,
-          'access_permissions': Employee.allSidebarPermissions,
-        };
-      }
-
       if (matched == null) return null;
 
+      final now = DateTime.now().toUtc();
       final sessionId = PasswordSecurityService.generateOpaqueToken(
         byteLength: 16,
       );
@@ -382,23 +325,31 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
         byteLength: 32,
       );
       final refreshHash = PasswordSecurityService.sha256Hex(refreshToken);
-
-      final session = _issueSessionForEmployeeData(
+      final session = _issueInMemorySession(
         matched,
         sessionId: sessionId,
         refreshToken: refreshToken,
         now: now,
         platform: platform,
       );
-
-      final record = _sessionToRecord(session, refreshHash);
-      if (isInMemory) {
-        _memorySessions[sessionId] = record;
-      } else {
-        await _sessionsRef.doc(sessionId).set(record);
-      }
-
+      _memorySessions[sessionId] = _sessionToRecord(session, refreshHash);
       return session;
+    }
+
+    try {
+      final res = await _postJson('authLogin', {
+        'identifier': cleanId,
+        'password': cleanPass,
+        'platform': platform,
+      });
+      if (res.statusCode != 200 || res.body['access_token'] == null) {
+        return null;
+      }
+      return AuthSession.fromJson({
+        ...res.body,
+        'platform': platform,
+        'revoked': false,
+      });
     } catch (_) {
       return null;
     }
@@ -416,21 +367,11 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     required String refreshToken,
   }) async {
     if (sessionId.isEmpty || refreshToken.isEmpty) return null;
-    final now = DateTime.now().toUtc();
 
-    try {
-      Map<String, dynamic>? record;
-      if (isInMemory) {
-        record = _memorySessions[sessionId];
-      } else {
-        final snap = await _sessionsRef.doc(sessionId).get();
-        if (snap.exists) {
-          record = snap.data();
-        }
-      }
-
-      if (record == null) return null;
-      if (record['revoked'] == true) return null;
+    if (isInMemory) {
+      final now = DateTime.now().toUtc();
+      final record = _memorySessions[sessionId];
+      if (record == null || record['revoked'] == true) return null;
 
       final expiresStr = record['refresh_token_expires_at'] as String? ?? '';
       final expiresAt = DateTime.tryParse(expiresStr)?.toUtc();
@@ -445,7 +386,6 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
         storedHash,
         presentedHash,
       )) {
-        // Possible token reuse / tampering — revoke session immediately
         await revokeSession(
           sessionId: sessionId,
           reason: 'refresh_token_mismatch',
@@ -455,50 +395,55 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
 
       final empId = (record['employee_id'] as String? ?? '').trim();
       final email = (record['email'] as String? ?? '').trim();
-      final lookupKey = (empId.isNotEmpty ? empId : email).toLowerCase();
-      final candidates = await _findCandidateEmployees(lookupKey);
-      final empData = candidates.isNotEmpty
-          ? candidates.first
-          : <String, dynamic>{
-              'employee_id': empId,
-              'employee_uid': record['employee_uid'] ?? empId,
-              'email_address': email,
-              'user_type': record['user_type'] ?? 'EMPLOYEE',
-              'access_permissions': const <String>[],
-            };
+      final empData = _memoryEmployees.where((e) {
+        return ((e['employee_id'] as String? ?? '').trim().toLowerCase() ==
+                empId.toLowerCase()) ||
+            ((e['email_address'] as String? ?? '').trim().toLowerCase() ==
+                email.toLowerCase());
+      }).firstOrNull ?? {
+        'employee_id': empId,
+        'employee_uid': record['employee_uid'] ?? empId,
+        'email_address': email,
+        'user_type': record['user_type'] ?? 'EMPLOYEE',
+      };
 
-      // Rotate refresh token on every refresh
       final newRefreshToken = PasswordSecurityService.generateOpaqueToken(
         byteLength: 32,
       );
       final newRefreshHash = PasswordSecurityService.sha256Hex(newRefreshToken);
-
-      final rotatedSession = _issueSessionForEmployeeData(
+      final rotatedSession = _issueInMemorySession(
         empData,
         sessionId: sessionId,
         refreshToken: newRefreshToken,
         now: now,
         platform: record['platform'] as String? ?? '',
       ).copyWith(
-        createdAt: DateTime.tryParse(record['created_at'] as String? ?? '')
-            ?.toUtc(),
+        createdAt:
+            DateTime.tryParse(record['created_at'] as String? ?? '')?.toUtc(),
         refreshTokenExpiresAt: expiresAt,
       );
-
-      final updates = {
+      _memorySessions[sessionId] = {
+        ...record,
         'refresh_token_hash': newRefreshHash,
         'access_token_expires_at':
             rotatedSession.accessTokenExpiresAt.toUtc().toIso8601String(),
         'last_refreshed_at': now.toIso8601String(),
       };
-
-      if (isInMemory) {
-        _memorySessions[sessionId] = {...record, ...updates};
-      } else {
-        await _sessionsRef.doc(sessionId).update(updates);
-      }
-
       return rotatedSession;
+    }
+
+    try {
+      final res = await _postJson('authRefresh', {
+        'session_id': sessionId,
+        'refresh_token': refreshToken,
+      });
+      if (res.statusCode != 200 || res.body['access_token'] == null) {
+        return null;
+      }
+      return AuthSession.fromJson({
+        ...res.body,
+        'revoked': false,
+      });
     } catch (_) {
       return null;
     }
@@ -509,30 +454,29 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     required String sessionId,
     required String accessToken,
   }) async {
-    final claims = JwtService.verifyAccessToken(accessToken);
-    if (claims == null || claims.sessionId != sessionId) {
+    if (sessionId.isEmpty || accessToken.isEmpty) return false;
+    final claims = JwtService.decodeUnverified(accessToken);
+    if (claims == null ||
+        claims.sessionId != sessionId ||
+        claims.isExpiredAt(DateTime.now().toUtc())) {
       return false;
     }
 
-    try {
-      Map<String, dynamic>? record;
-      if (isInMemory) {
-        record = _memorySessions[sessionId];
-      } else {
-        final snap = await _sessionsRef.doc(sessionId).get();
-        if (snap.exists) {
-          record = snap.data();
-        }
-      }
-      if (record == null) return false;
-      if (record['revoked'] == true) return false;
-
+    if (isInMemory) {
+      final record = _memorySessions[sessionId];
+      if (record == null || record['revoked'] == true) return false;
       final expiresStr = record['refresh_token_expires_at'] as String? ?? '';
       final expiresAt = DateTime.tryParse(expiresStr)?.toUtc();
-      if (expiresAt == null || !DateTime.now().toUtc().isBefore(expiresAt)) {
-        return false;
-      }
-      return true;
+      return expiresAt != null && DateTime.now().toUtc().isBefore(expiresAt);
+    }
+
+    try {
+      final res = await _postJson(
+        'authValidateSession',
+        {'session_id': sessionId},
+        bearerToken: accessToken,
+      );
+      return res.statusCode == 200 && res.body['valid'] == true;
     } catch (_) {
       return false;
     }
@@ -544,23 +488,31 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     String reason = 'revoked',
   }) async {
     if (sessionId.isEmpty) return;
-    final nowIso = DateTime.now().toUtc().toIso8601String();
-    final updates = {
-      'revoked': true,
-      'revoked_at': nowIso,
-      'revoked_reason': reason,
-    };
 
     if (isInMemory) {
       final existing = _memorySessions[sessionId];
       if (existing != null) {
-        _memorySessions[sessionId] = {...existing, ...updates};
+        _memorySessions[sessionId] = {
+          ...existing,
+          'revoked': true,
+          'revoked_at': DateTime.now().toUtc().toIso8601String(),
+          'revoked_reason': reason,
+        };
       }
       return;
     }
 
     try {
-      await _sessionsRef.doc(sessionId).set(updates, SetOptions(merge: true));
+      final token = await _resolveAccessToken();
+      if (token != null) {
+        final res = await _postJson(
+          'authRevokeSession',
+          {'session_id': sessionId, 'reason': reason},
+          bearerToken: token,
+        );
+        if (res.statusCode == 200) return;
+      }
+      await _postJson('authLogout', {'session_id': sessionId});
     } catch (_) {}
   }
 
@@ -572,9 +524,9 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
   }) async {
     final cleanId = employeeId.trim();
     if (cleanId.isEmpty) return;
-    final nowIso = DateTime.now().toUtc().toIso8601String();
 
     if (isInMemory) {
+      final nowIso = DateTime.now().toUtc().toIso8601String();
       for (final entry in _memorySessions.entries) {
         if (entry.key == exceptSessionId) continue;
         final recEmpId = (entry.value['employee_id'] as String? ?? '').trim();
@@ -592,20 +544,13 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     }
 
     try {
-      final snap = await _sessionsRef
-          .where('employee_id', isEqualTo: cleanId)
-          .where('revoked', isEqualTo: false)
-          .get();
-      final batch = _firestore.batch();
-      for (final doc in snap.docs) {
-        if (doc.id == exceptSessionId) continue;
-        batch.update(doc.reference, {
-          'revoked': true,
-          'revoked_at': nowIso,
-          'revoked_reason': reason,
-        });
-      }
-      await batch.commit();
+      final token = await _resolveAccessToken();
+      if (token == null) return;
+      await _postJson(
+        'authRevokeSession',
+        {'employee_id': cleanId, 'reason': reason},
+        bearerToken: token,
+      );
     } catch (_) {}
   }
 
@@ -617,8 +562,8 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
     if (cleanId.isEmpty) return const [];
     final now = DateTime.now().toUtc();
 
-    final results = <AuthSession>[];
     if (isInMemory) {
+      final results = <AuthSession>[];
       for (final rec in _memorySessions.values) {
         final recEmpId = (rec['employee_id'] as String? ?? '').trim();
         if (recEmpId.toLowerCase() == cleanId.toLowerCase() &&
@@ -632,23 +577,13 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
       return results;
     }
 
-    try {
-      final snap = await _sessionsRef
-          .where('employee_id', isEqualTo: cleanId)
-          .where('revoked', isEqualTo: false)
-          .get();
-      for (final doc in snap.docs) {
-        final session = AuthSession.fromJson({
-          ...doc.data(),
-          'session_id': doc.id,
-        });
-        if (!session.isRefreshTokenExpired(now: now)) {
-          results.add(session);
-        }
-      }
-    } catch (_) {}
-
-    return results;
+    final current = _sessionStorage?.readAuthSession();
+    if (current != null &&
+        current.isActive &&
+        current.employeeId.toLowerCase() == cleanId.toLowerCase()) {
+      return [current];
+    }
+    return const [];
   }
 
   @override
@@ -662,22 +597,72 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
         requesterType == 'ADMIN' ||
         requesterType == 'SUPER ADMIN' ||
         requesterType == 'SUPER_ADMIN';
-
     if (!isAuthorisedAdmin) {
       return null;
     }
 
-    if (targetEmployee.encryptedPassword.isNotEmpty) {
-      return PasswordSecurityService.decryptPasswordForAdmin(
-        targetEmployee.encryptedPassword,
+    final targetId = targetEmployee.employeeId.trim().isNotEmpty
+        ? targetEmployee.employeeId.trim()
+        : targetEmployee.employeeUid.trim();
+    if (targetId.isEmpty) return null;
+
+    if (isInMemory) {
+      return _memorySecrets[targetId.toUpperCase()]?.plainForTest;
+    }
+
+    try {
+      final token = await _resolveAccessToken();
+      if (token == null) return null;
+      final res = await _postJson(
+        'authViewEmployeePassword',
+        {'employee_id': targetId},
+        bearerToken: token,
       );
+      if (res.statusCode != 200) return null;
+      return res.body['password'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> setEmployeePassword({
+    required String employeeId,
+    required String password,
+    String? accessToken,
+  }) async {
+    final cleanId = employeeId.trim();
+    final cleanPass = password.trim();
+    if (cleanId.isEmpty) {
+      throw ArgumentError('Employee ID is required.');
+    }
+    if (cleanPass.length < 6) {
+      throw ArgumentError('Password must be at least 6 characters.');
     }
 
-    if (targetEmployee.temporaryPassword.isNotEmpty) {
-      return targetEmployee.temporaryPassword;
+    if (isInMemory) {
+      _setInMemorySecret(cleanId.toUpperCase(), cleanPass);
+      return true;
     }
 
-    return null;
+    final token = await _resolveAccessToken(accessToken);
+    if (token == null) {
+      throw StateError('No active Admin JWT session. Please log out and log in again.');
+    }
+    final res = await _postJson(
+      'authSetEmployeePassword',
+      {'employee_id': cleanId, 'password': cleanPass},
+      bearerToken: token,
+    );
+    if (res.statusCode == 200 && res.body['ok'] == true) {
+      return true;
+    }
+    final serverMsg = res.body['error']?.toString();
+    throw StateError(
+      serverMsg != null && serverMsg.isNotEmpty
+          ? serverMsg
+          : 'Server returned HTTP ${res.statusCode}',
+    );
   }
 
   @override
@@ -687,8 +672,25 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
 
   @override
   Future<void> signOut({String? sessionId}) async {
-    if (sessionId != null && sessionId.isNotEmpty) {
+    if (sessionId == null || sessionId.isEmpty) return;
+
+    if (isInMemory) {
       await revokeSession(sessionId: sessionId, reason: 'user_logout');
+      return;
     }
+
+    try {
+      await _postJson('authLogout', {'session_id': sessionId});
+    } catch (_) {}
   }
+}
+
+class _InMemorySecretEntry {
+  const _InMemorySecretEntry({
+    required this.hash,
+    required this.plainForTest,
+  });
+
+  final String hash;
+  final String? plainForTest;
 }

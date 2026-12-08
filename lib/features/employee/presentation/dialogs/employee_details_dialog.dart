@@ -1028,6 +1028,7 @@ class _AdminCredentialsPanelState
     }
     setState(() => _loadingPassword = true);
     try {
+      await ref.read(authSessionControllerProvider).ensureValidSession();
       final repo = ref.read(authenticationRepositoryProvider);
       final decrypted = await repo.getDecryptedPasswordForAdmin(
         targetEmployee: widget.employee,
@@ -1046,6 +1047,7 @@ class _AdminCredentialsPanelState
   Future<void> _revokeAllSessions() async {
     setState(() => _revokingSessions = true);
     try {
+      await ref.read(authSessionControllerProvider).ensureValidSession();
       final repo = ref.read(authenticationRepositoryProvider);
       await repo.revokeAllSessionsForEmployee(
         employeeId: widget.employee.employeeId,

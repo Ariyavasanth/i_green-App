@@ -98,7 +98,21 @@ final correctionRequestsForCandidateProvider =
     );
 
 final employeeRepositoryProvider = Provider<EmployeeRepository>(
-  (ref) => FirebaseEmployeeRepository(),
+  (ref) => FirebaseEmployeeRepository(
+    onSetEmployeePassword: ({required employeeId, required password}) async {
+      final session = await ref
+          .read(authSessionControllerProvider)
+          .ensureValidSession();
+      if (session == null) {
+        throw StateError('Admin session missing or expired. Please log out and log in again.');
+      }
+      return ref.read(authenticationRepositoryProvider).setEmployeePassword(
+        employeeId: employeeId,
+        password: password,
+        accessToken: session.accessToken,
+      );
+    },
+  ),
 );
 
 final employeesProvider = FutureProvider<List<Employee>>((ref) async {

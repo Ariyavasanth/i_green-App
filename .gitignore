@@ -51,3 +51,5 @@ app.*.map.json
 /android/app/release
 
 secrets.properties
+scripts/serviceAccountKey.json
+backups/firestore_backup_*.json

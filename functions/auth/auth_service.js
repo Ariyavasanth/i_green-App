@@ -4,13 +4,16 @@ const HASH_PREFIX = 'pbkdf2_sha256';
 const DEFAULT_ITERATIONS = 50000;
 const ENC_PREFIX = 'enc_v1';
 
-const DEFAULT_APP_SECRET =
-  process.env.AUTH_APP_SECRET || 'igreen_tech_hrms_phase1_auth_secret_2026';
-const DEFAULT_JWT_SECRET =
-  process.env.AUTH_JWT_SECRET || 'igreen_tech_hrms_jwt_hs256_secret_2026';
-
 const ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function requireSecret(secret, envName) {
+  const resolved = String(secret || process.env[envName] || '').trim();
+  if (!resolved) {
+    throw new Error(`Missing required server secret: ${envName}`);
+  }
+  return resolved;
+}
 
 function base64UrlEncode(buf) {
   return Buffer.from(buf)
@@ -70,10 +73,11 @@ function verifyPassword(password, storedHash) {
   }
 }
 
-function encryptPasswordForAdmin(plaintext, secret = DEFAULT_APP_SECRET) {
+function encryptPasswordForAdmin(plaintext, secret) {
   if (!plaintext) return '';
-  const encKey = crypto.createHash('sha256').update(`${secret}:enc`).digest();
-  const macKey = crypto.createHash('sha256').update(`${secret}:mac`).digest();
+  const appSecret = requireSecret(secret, 'AUTH_APP_SECRET');
+  const encKey = crypto.createHash('sha256').update(`${appSecret}:enc`).digest();
+  const macKey = crypto.createHash('sha256').update(`${appSecret}:mac`).digest();
   const iv = crypto.randomBytes(16);
   const cipher = crypto.createCipheriv('aes-256-cbc', encKey, iv);
   const ciphertext = Buffer.concat([
@@ -89,14 +93,15 @@ function encryptPasswordForAdmin(plaintext, secret = DEFAULT_APP_SECRET) {
   return `${ENC_PREFIX}:${ivB64}:${ctB64}:${mac}`;
 }
 
-function decryptPasswordForAdmin(encryptedPayload, secret = DEFAULT_APP_SECRET) {
+function decryptPasswordForAdmin(encryptedPayload, secret) {
   if (!encryptedPayload) return null;
   const parts = String(encryptedPayload).split(':');
   if (parts.length !== 4 || parts[0] !== ENC_PREFIX) return null;
 
   try {
-    const encKey = crypto.createHash('sha256').update(`${secret}:enc`).digest();
-    const macKey = crypto.createHash('sha256').update(`${secret}:mac`).digest();
+    const appSecret = requireSecret(secret, 'AUTH_APP_SECRET');
+    const encKey = crypto.createHash('sha256').update(`${appSecret}:enc`).digest();
+    const macKey = crypto.createHash('sha256').update(`${appSecret}:mac`).digest();
     const [, ivB64, ctB64, macB64] = parts;
     const expectedMac = crypto
       .createHmac('sha256', macKey)
@@ -123,8 +128,9 @@ function signAccessToken({
   permissions = [],
   sessionId,
   ttlMs = ACCESS_TOKEN_TTL_MS,
-  secret = DEFAULT_JWT_SECRET,
+  secret,
 }) {
+  const jwtSecret = requireSecret(secret, 'AUTH_JWT_SECRET');
   const nowSec = Math.floor(Date.now() / 1000);
   const expSec = Math.floor((Date.now() + ttlMs) / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
@@ -144,23 +150,24 @@ function signAccessToken({
   );
   const signingInput = `${header}.${payload}`;
   const sig = base64UrlEncode(
-    crypto.createHmac('sha256', secret).update(signingInput).digest()
+    crypto.createHmac('sha256', jwtSecret).update(signingInput).digest()
   );
   return `${signingInput}.${sig}`;
 }
 
-function verifyAccessToken(token, secret = DEFAULT_JWT_SECRET) {
+function verifyAccessToken(token, secret) {
   if (!token) return null;
   const parts = String(token).split('.');
   if (parts.length !== 3) return null;
 
   try {
+    const jwtSecret = requireSecret(secret, 'AUTH_JWT_SECRET');
     const header = JSON.parse(base64UrlDecode(parts[0]).toString('utf8'));
     if (header.alg !== 'HS256' || header.typ !== 'JWT') return null;
 
     const signingInput = `${parts[0]}.${parts[1]}`;
     const expectedSig = base64UrlEncode(
-      crypto.createHmac('sha256', secret).update(signingInput).digest()
+      crypto.createHmac('sha256', jwtSecret).update(signingInput).digest()
     );
     if (!constantTimeEquals(expectedSig, parts[2])) return null;
 

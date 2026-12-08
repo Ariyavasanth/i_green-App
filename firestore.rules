@@ -356,20 +356,13 @@ service cloud.firestore {
       allow create, update, delete: if true;
     }
 
-    // ── Custom JWT Refresh Token Sessions ────────────────────────────────────
+    // ── Employee Secrets & Custom JWT Refresh Token Sessions (Server-Only) ────
+    match /employee_secrets/{employeeId} {
+      allow read, write: if false;
+    }
+
     match /auth_sessions/{sessionId} {
-      allow read: if isAuthenticated() && (
-        isSuperAdmin() ||
-        hasPermission('Employee Management') ||
-        resource.data.employee_id == getAuthEmployeeCode()
-      );
-      allow create: if isAuthenticated();
-      allow update: if isAuthenticated() && (
-        isSuperAdmin() ||
-        hasPermission('Employee Management') ||
-        resource.data.employee_id == getAuthEmployeeCode()
-      );
-      allow delete: if isSuperAdmin();
+      allow read, write: if false;
     }
   }
 }

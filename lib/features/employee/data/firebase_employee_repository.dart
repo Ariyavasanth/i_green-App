@@ -10,7 +10,6 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 
-import '../../authentication/services/password_security_service.dart';
 import '../../organization/domain/column_preference.dart';
 import '../domain/candidate_response.dart';
 import '../domain/correction_request.dart';
@@ -18,19 +17,28 @@ import '../domain/employee.dart';
 import '../domain/employee_repository.dart';
 import '../domain/registration_link.dart';
 
+typedef SetEmployeePasswordCallback =
+    Future<bool> Function({
+      required String employeeId,
+      required String password,
+    });
+
 class FirebaseEmployeeRepository implements EmployeeRepository {
   final FirebaseFirestore? _customFirestore;
   final FirebaseStorage? _customStorage;
   final bool _isInMemory;
+  final SetEmployeePasswordCallback? _onSetEmployeePassword;
   final List<Employee> _memoryEmployees = [];
 
   FirebaseEmployeeRepository({
     FirebaseFirestore? firestore,
     FirebaseStorage? storage,
     bool isInMemory = false,
+    SetEmployeePasswordCallback? onSetEmployeePassword,
   }) : _customFirestore = firestore,
        _customStorage = storage,
-       _isInMemory = isInMemory;
+       _isInMemory = isInMemory,
+       _onSetEmployeePassword = onSetEmployeePassword;
 
   static bool _hasFirebaseApp() {
     try {
@@ -204,23 +212,17 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     return 'employee_management/profiles/$normalizedRole/$normalizedId';
   }
 
-  // Helper: Hash password for login verification and encrypt for authorised Admin viewing.
-  Employee _applyPasswordSecurity(Employee emp) {
-    final plain = emp.temporaryPassword.trim();
-    if (plain.isEmpty) return emp;
-    final hash = PasswordSecurityService.hashPassword(plain);
-    final encrypted = PasswordSecurityService.encryptPasswordForAdmin(plain);
-    return emp.copyWith(
-      temporaryPassword: '',
-      passwordHash: hash,
-      encryptedPassword: encrypted,
-    );
-  }
-
-  // Helper: Map Employee object to Firestore document map
+  // Helper: Map Employee object to Firestore document map without client-side secrets.
   Map<String, dynamic> _employeeToFirestore(Employee emp) {
-    final securedEmp = _applyPasswordSecurity(emp);
-    final map = securedEmp.toMap();
+    final sanitizedEmp = emp.copyWith(
+      temporaryPassword: '',
+      passwordHash: '',
+      encryptedPassword: '',
+    );
+    final map = sanitizedEmp.toMap();
+    map.remove('temporary_password');
+    map.remove('password_hash');
+    map.remove('encrypted_password');
 
     // Convert list objects into native Firestore Array of Maps instead of raw JSON strings
     map['education_items'] = emp.educationItems.map((e) => e.toMap()).toList();
@@ -623,9 +625,15 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       emp = emp.copyWith(status: 'Active');
     }
 
+    final pendingPassword = employee.temporaryPassword.trim();
     final docId = emp.employeeId;
     final permanentUid = emp.employeeUid.isNotEmpty ? emp.employeeUid : docId;
-    emp = _applyPasswordSecurity(emp.copyWith(employeeUid: permanentUid));
+    emp = emp.copyWith(
+      employeeUid: permanentUid,
+      temporaryPassword: '',
+      passwordHash: '',
+      encryptedPassword: '',
+    );
 
     if (emp.profileImageUrl.isNotEmpty && !isInMemory) {
       final storageUrl = await _uploadEmployeePhotoToStorage(
@@ -645,6 +653,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
         (e) => e.employeeId == saved.employeeId || e.id == assignedId,
       );
       _memoryEmployees.add(saved);
+      if (pendingPassword.isNotEmpty && _onSetEmployeePassword != null) {
+        await _onSetEmployeePassword(employeeId: docId, password: pendingPassword);
+      }
       invalidateEmployeeCache();
       return saved;
     }
@@ -659,6 +670,19 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     data['created_at'] = FieldValue.serverTimestamp();
 
     await _employeesRef.doc(docId).set(data, SetOptions(merge: true));
+
+    if (pendingPassword.isNotEmpty) {
+      final savedOnServer = _onSetEmployeePassword != null &&
+          await _onSetEmployeePassword(
+            employeeId: docId,
+            password: pendingPassword,
+          );
+      if (!savedOnServer) {
+        throw StateError(
+          'Employee created, but failed to save password securely on the server. Please verify Admin session and set the password again.',
+        );
+      }
+    }
 
     final saved = emp;
     _memoryEmployees.removeWhere(
@@ -677,7 +701,12 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
   @override
   Future<void> updateEmployee(Employee employee) async {
     await _validateReportingManager(employee, isUpdate: true);
-    var emp = _applyPasswordSecurity(employee);
+    final pendingPassword = employee.temporaryPassword.trim();
+    var emp = employee.copyWith(
+      temporaryPassword: '',
+      passwordHash: '',
+      encryptedPassword: '',
+    );
     String docId = emp.employeeId.isNotEmpty
         ? emp.employeeId
         : (emp.id != 0 ? emp.id.toString() : '');
@@ -697,6 +726,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
         _memoryEmployees[idx] = emp;
       } else {
         _memoryEmployees.add(emp);
+      }
+      if (pendingPassword.isNotEmpty && _onSetEmployeePassword != null) {
+        await _onSetEmployeePassword(employeeId: docId, password: pendingPassword);
       }
       invalidateEmployeeCache();
       return;
@@ -730,6 +762,18 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
 
     final data = _employeeToFirestore(emp);
     await _employeesRef.doc(docId).set(data, SetOptions(merge: true));
+    if (pendingPassword.isNotEmpty) {
+      final savedOnServer = _onSetEmployeePassword != null &&
+          await _onSetEmployeePassword(
+            employeeId: docId,
+            password: pendingPassword,
+          );
+      if (!savedOnServer) {
+        throw StateError(
+          'Employee profile updated, but failed to update password securely on the server. Please verify Admin session and retry.',
+        );
+      }
+    }
     final idx = _memoryEmployees.indexWhere(
       (e) =>
           (e.employeeId.isNotEmpty && e.employeeId == emp.employeeId) ||
@@ -926,7 +970,6 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     joiningDate: '2024-01-01',
     userType: 'Super Admin',
     status: 'Active',
-    temporaryPassword: 'admin123',
     accessPermissions: Employee.allSidebarPermissions,
   );
 

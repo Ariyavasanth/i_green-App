@@ -11,7 +11,9 @@ final authSessionStorageProvider = Provider<AuthSessionStorage>(
 );
 
 final authenticationRepositoryProvider = Provider<AuthenticationRepository>(
-  (ref) => FirebaseAuthenticationRepository(),
+  (ref) => FirebaseAuthenticationRepository(
+    sessionStorage: ref.read(authSessionStorageProvider),
+  ),
 );
 
 final currentUserEmailProvider = StateProvider<String?>((ref) {

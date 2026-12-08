@@ -1888,7 +1888,7 @@ class _EmployeeRegistrationPageState
       // Credentials fields
       if (emp.employeeId.isNotEmpty)
         _employeeCustomIdController.text = emp.employeeId;
-      if (emp.temporaryPassword.isNotEmpty)
+      if (!_isEditing && emp.temporaryPassword.isNotEmpty)
         _passwordController.text = emp.temporaryPassword;
 
       if (emp.educationType.isNotEmpty) _educationType = emp.educationType;
@@ -2751,9 +2751,7 @@ class _EmployeeRegistrationPageState
       final employeeData = Employee(
         id: _currentEmployee?.id ?? 0,
         employeeId: resolvedEmployeeId,
-        temporaryPassword: _passwordController.text.trim().isNotEmpty
-            ? _passwordController.text.trim()
-            : (_currentEmployee?.temporaryPassword ?? ''),
+        temporaryPassword: _passwordController.text.trim(),
         firstName: _firstNameController.text.trim(),
         lastName: _lastNameController.text.trim(),
         emailAddress: _emailController.text.trim(),
@@ -11419,9 +11417,11 @@ class _EmployeeRegistrationPageState
                         color: Colors.black87,
                       ),
                       decoration: InputDecoration(
-                        hintText: _isManagementAdd
-                            ? 'Enter password or generate'
-                            : 'Enter your secure login password',
+                        hintText: _isEditing
+                            ? 'Leave blank to keep existing'
+                            : (_isManagementAdd
+                                ? 'Enter password or generate'
+                                : 'Enter your secure login password'),
                         hintStyle: const TextStyle(
                           fontSize: 12,
                           color: Colors.black38,

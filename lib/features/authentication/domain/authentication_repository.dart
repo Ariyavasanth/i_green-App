@@ -40,6 +40,12 @@ abstract interface class AuthenticationRepository {
     required Employee requester,
   });
 
+  Future<bool> setEmployeePassword({
+    required String employeeId,
+    required String password,
+    String? accessToken,
+  });
+
   Future<bool> signInWithGoogle();
 
   Future<void> signOut({String? sessionId});

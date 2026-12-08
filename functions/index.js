@@ -1,9 +1,13 @@
 const { onDocumentCreated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { defineSecret } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const admin = require('firebase-admin');
 const authService = require('./auth/auth_service');
+
+const authAppSecret = defineSecret('AUTH_APP_SECRET');
+const authJwtSecret = defineSecret('AUTH_JWT_SECRET');
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -404,11 +408,15 @@ async function findEmployeeByIdentifier(identifier) {
       .where('is_super_admin', '==', true)
       .limit(1)
       .get();
-    if (!superSnap.empty) return superSnap.docs[0].data();
+    if (!superSnap.empty) {
+      return { docId: superSnap.docs[0].id, data: superSnap.docs[0].data() };
+    }
   }
 
   const byDoc = await db.collection('employees').doc(clean.toUpperCase()).get();
-  if (byDoc.exists) return byDoc.data();
+  if (byDoc.exists) {
+    return { docId: byDoc.id, data: byDoc.data() };
+  }
 
   if (clean.includes('@')) {
     const byEmail = await db
@@ -416,7 +424,9 @@ async function findEmployeeByIdentifier(identifier) {
       .where('email_address', '==', clean)
       .limit(1)
       .get();
-    if (!byEmail.empty) return byEmail.docs[0].data();
+    if (!byEmail.empty) {
+      return { docId: byEmail.docs[0].id, data: byEmail.docs[0].data() };
+    }
   }
 
   const byEmpId = await db
@@ -424,164 +434,306 @@ async function findEmployeeByIdentifier(identifier) {
     .where('employee_id', '==', clean.toUpperCase())
     .limit(1)
     .get();
-  if (!byEmpId.empty) return byEmpId.docs[0].data();
+  if (!byEmpId.empty) {
+    return { docId: byEmpId.docs[0].id, data: byEmpId.docs[0].data() };
+  }
+
+  const byEmpUid = await db
+    .collection('employees')
+    .where('employee_uid', '==', String(identifier || '').trim())
+    .limit(1)
+    .get();
+  if (!byEmpUid.empty) {
+    return { docId: byEmpUid.docs[0].id, data: byEmpUid.docs[0].data() };
+  }
 
   return null;
 }
 
-exports.authLogin = onRequest(async (req, res) => {
-  setCors(res);
-  if (req.method === 'OPTIONS') return res.status(204).send('');
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-
-  const { identifier, password, platform = '' } = req.body || {};
-  if (!identifier || !password) {
-    return res.status(400).json({ error: 'identifier and password are required' });
+async function getEmployeeSecretRecord(docId, empData) {
+  const secretSnap = await db.collection('employee_secrets').doc(String(docId)).get();
+  if (secretSnap.exists) {
+    const secretData = secretSnap.data() || {};
+    return {
+      password_hash: secretData.password_hash || empData.password_hash || '',
+      encrypted_password: secretData.encrypted_password || empData.encrypted_password || '',
+      temporary_password: empData.temporary_password || '',
+    };
   }
+  return {
+    password_hash: empData.password_hash || '',
+    encrypted_password: empData.encrypted_password || '',
+    temporary_password: empData.temporary_password || '',
+  };
+}
 
-  const emp = await findEmployeeByIdentifier(identifier);
-  if (!emp) {
-    return res.status(401).json({ error: 'Invalid credentials' });
+function isAdminClaims(claims) {
+  if (!claims) return false;
+  if (claims.is_super_admin === true) return true;
+  const role = String(claims.role || '').trim().toUpperCase();
+  return role === 'ADMIN' || role === 'SUPER ADMIN' || role === 'SUPER_ADMIN';
+}
+
+async function authenticateAccessRequest(req, jwtSecret) {
+  const token = extractBearerToken(req);
+  const claims = authService.verifyAccessToken(token, jwtSecret);
+  if (!claims || !claims.sid) return null;
+
+  const sessionSnap = await db.collection('auth_sessions').doc(String(claims.sid)).get();
+  if (!sessionSnap.exists) return null;
+  const session = sessionSnap.data() || {};
+  if (session.revoked === true) return null;
+
+  const refreshExpiresAt = new Date(session.refresh_token_expires_at || 0);
+  if (Number.isNaN(refreshExpiresAt.getTime()) || new Date() >= refreshExpiresAt) {
+    return null;
   }
+  return claims;
+}
 
-  const status = String(emp.status || '').trim().toLowerCase();
-  if (status === 'inactive' || status === 'terminated' || status === 'exited') {
-    return res.status(403).json({ error: 'Account is inactive' });
-  }
-
-  const valid = emp.password_hash
-    ? authService.verifyPassword(password, emp.password_hash)
-    : Boolean(emp.temporary_password && emp.temporary_password === String(password).trim());
-  if (!valid) {
-    return res.status(401).json({ error: 'Invalid credentials' });
-  }
-
-  const now = new Date();
-  const sessionId = authService.generateOpaqueToken(16);
-  const refreshToken = authService.generateOpaqueToken(32);
-  const refreshHash = authService.sha256Hex(refreshToken);
-  const accessExpiresAt = new Date(now.getTime() + authService.ACCESS_TOKEN_TTL_MS);
-  const refreshExpiresAt = new Date(now.getTime() + authService.REFRESH_TOKEN_TTL_MS);
-
-  const empId = String(emp.employee_id || '').trim();
-  const empUid = String(emp.employee_uid || empId).trim();
-  const email = String(emp.email_address || '').trim();
-  const userType = String(emp.user_type || 'EMPLOYEE').trim();
-  const isSuperAdmin = isSuperAdminUser(userType, emp.is_super_admin, emp.role);
-  const permissions = parsePermissions(emp.access_permissions);
-
-  const accessToken = authService.signAccessToken({
-    subject: empId || email,
-    email,
-    role: userType,
-    isSuperAdmin,
-    permissions,
-    sessionId,
-  });
-
-  await db.collection('auth_sessions').doc(sessionId).set({
-    session_id: sessionId,
-    employee_id: empId,
-    employee_uid: empUid,
-    email,
-    user_type: userType,
-    refresh_token_hash: refreshHash,
-    access_token_expires_at: accessExpiresAt.toISOString(),
-    refresh_token_expires_at: refreshExpiresAt.toISOString(),
-    revoked: false,
-    revoked_at: null,
-    revoked_reason: null,
-    created_at: now.toISOString(),
-    last_refreshed_at: now.toISOString(),
-    platform: String(platform || ''),
-  });
-
-  return res.status(200).json({
-    session_id: sessionId,
-    employee_id: empId,
-    employee_uid: empUid,
-    email,
-    user_type: userType,
-    access_token: accessToken,
-    refresh_token: refreshToken,
-    access_token_expires_at: accessExpiresAt.toISOString(),
-    refresh_token_expires_at: refreshExpiresAt.toISOString(),
-  });
-});
-
-exports.authRefresh = onRequest(async (req, res) => {
-  setCors(res);
-  if (req.method === 'OPTIONS') return res.status(204).send('');
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-
-  const { session_id: sessionId, refresh_token: refreshToken } = req.body || {};
-  if (!sessionId || !refreshToken) {
-    return res.status(400).json({ error: 'session_id and refresh_token are required' });
-  }
-
-  const ref = db.collection('auth_sessions').doc(String(sessionId));
-  const snap = await ref.get();
-  if (!snap.exists) {
-    return res.status(401).json({ error: 'Session not found' });
-  }
-
-  const record = snap.data() || {};
-  const now = new Date();
-  const refreshExpiresAt = new Date(record.refresh_token_expires_at || 0);
-  if (record.revoked === true || Number.isNaN(refreshExpiresAt.getTime()) || now >= refreshExpiresAt) {
-    return res.status(401).json({ error: 'Session expired or revoked' });
-  }
-
-  const presentedHash = authService.sha256Hex(refreshToken);
-  if (presentedHash !== record.refresh_token_hash) {
-    await ref.update({
-      revoked: true,
-      revoked_at: now.toISOString(),
-      revoked_reason: 'refresh_token_mismatch',
+async function mintFirebaseCustomToken(docId, { empId, empUid, userType, isSuperAdmin, permissions }) {
+  try {
+    return await admin.auth().createCustomToken(String(docId), {
+      employee_id: empId,
+      employee_uid: empUid,
+      user_type: userType,
+      is_super_admin: Boolean(isSuperAdmin),
+      access_permissions: permissions,
     });
-    return res.status(401).json({ error: 'Invalid refresh token' });
+  } catch (err) {
+    logger.warn('Failed to mint Firebase Custom Token (non-fatal)', {
+      docId,
+      error: err?.message || String(err),
+    });
+    return null;
   }
+}
 
-  const emp = await findEmployeeByIdentifier(record.employee_id || record.email);
-  const newRefreshToken = authService.generateOpaqueToken(32);
-  const newRefreshHash = authService.sha256Hex(newRefreshToken);
-  const accessExpiresAt = new Date(now.getTime() + authService.ACCESS_TOKEN_TTL_MS);
+exports.authLogin = onRequest(
+  { invoker: 'public', secrets: [authJwtSecret] },
+  async (req, res) => {
+    setCors(res);
+    if (req.method === 'OPTIONS') return res.status(204).send('');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const userType = String((emp && emp.user_type) || record.user_type || 'EMPLOYEE').trim();
-  const isSuperAdmin = emp
-    ? isSuperAdminUser(userType, emp.is_super_admin, emp.role)
-    : false;
-  const permissions = emp ? parsePermissions(emp.access_permissions) : [];
+    const { identifier, password, platform = '' } = req.body || {};
+    if (!identifier || !password) {
+      return res.status(400).json({ error: 'identifier and password are required' });
+    }
 
-  const accessToken = authService.signAccessToken({
-    subject: record.employee_id || record.email,
-    email: record.email || '',
-    role: userType,
-    isSuperAdmin,
-    permissions,
-    sessionId: String(sessionId),
-  });
+    const found = await findEmployeeByIdentifier(identifier);
+    if (!found) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    const { docId, data: emp } = found;
 
-  await ref.update({
-    refresh_token_hash: newRefreshHash,
-    access_token_expires_at: accessExpiresAt.toISOString(),
-    last_refreshed_at: now.toISOString(),
-  });
+    const status = String(emp.status || '').trim().toLowerCase();
+    if (status === 'inactive' || status === 'terminated' || status === 'exited') {
+      return res.status(403).json({ error: 'Account is inactive' });
+    }
 
-  return res.status(200).json({
-    session_id: sessionId,
-    employee_id: record.employee_id,
-    employee_uid: record.employee_uid,
-    email: record.email,
-    user_type: userType,
-    access_token: accessToken,
-    refresh_token: newRefreshToken,
-    access_token_expires_at: accessExpiresAt.toISOString(),
-    refresh_token_expires_at: refreshExpiresAt.toISOString(),
-  });
-});
+    const secrets = await getEmployeeSecretRecord(docId, emp);
+    const valid = secrets.password_hash
+      ? authService.verifyPassword(password, secrets.password_hash)
+      : Boolean(secrets.temporary_password && secrets.temporary_password === String(password).trim());
+    if (!valid) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
 
-exports.authLogout = onRequest(async (req, res) => {
+    const now = new Date();
+    const sessionId = authService.generateOpaqueToken(16);
+    const refreshToken = authService.generateOpaqueToken(32);
+    const refreshHash = authService.sha256Hex(refreshToken);
+    const accessExpiresAt = new Date(now.getTime() + authService.ACCESS_TOKEN_TTL_MS);
+    const refreshExpiresAt = new Date(now.getTime() + authService.REFRESH_TOKEN_TTL_MS);
+
+    const empId = String(emp.employee_id || docId).trim();
+    const empUid = String(emp.employee_uid || empId).trim();
+    const email = String(emp.email_address || '').trim();
+    const userType = String(emp.user_type || 'EMPLOYEE').trim();
+    const isSuperAdmin = isSuperAdminUser(userType, emp.is_super_admin, emp.role);
+    const permissions = parsePermissions(emp.access_permissions);
+
+    const accessToken = authService.signAccessToken({
+      subject: empId || email,
+      email,
+      role: userType,
+      isSuperAdmin,
+      permissions,
+      sessionId,
+      secret: authJwtSecret.value(),
+    });
+
+    await db.collection('auth_sessions').doc(sessionId).set({
+      session_id: sessionId,
+      employee_doc_id: docId,
+      employee_id: empId,
+      employee_uid: empUid,
+      email,
+      user_type: userType,
+      refresh_token_hash: refreshHash,
+      access_token_expires_at: accessExpiresAt.toISOString(),
+      refresh_token_expires_at: refreshExpiresAt.toISOString(),
+      revoked: false,
+      revoked_at: null,
+      revoked_reason: null,
+      created_at: now.toISOString(),
+      last_refreshed_at: now.toISOString(),
+      platform: String(platform || ''),
+    });
+
+    const firebaseCustomToken = await mintFirebaseCustomToken(docId, {
+      empId,
+      empUid,
+      userType,
+      isSuperAdmin,
+      permissions,
+    });
+
+    return res.status(200).json({
+      session_id: sessionId,
+      employee_id: empId,
+      employee_uid: empUid,
+      email,
+      user_type: userType,
+      access_token: accessToken,
+      refresh_token: refreshToken,
+      access_token_expires_at: accessExpiresAt.toISOString(),
+      refresh_token_expires_at: refreshExpiresAt.toISOString(),
+      firebase_custom_token: firebaseCustomToken,
+    });
+  }
+);
+
+exports.authRefresh = onRequest(
+  { invoker: 'public', secrets: [authJwtSecret] },
+  async (req, res) => {
+    setCors(res);
+    if (req.method === 'OPTIONS') return res.status(204).send('');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+    const { session_id: sessionId, refresh_token: refreshToken } = req.body || {};
+    if (!sessionId || !refreshToken) {
+      return res.status(400).json({ error: 'session_id and refresh_token are required' });
+    }
+
+    const ref = db.collection('auth_sessions').doc(String(sessionId));
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(401).json({ error: 'Session not found' });
+    }
+
+    const record = snap.data() || {};
+    const now = new Date();
+    const refreshExpiresAt = new Date(record.refresh_token_expires_at || 0);
+    if (record.revoked === true || Number.isNaN(refreshExpiresAt.getTime()) || now >= refreshExpiresAt) {
+      return res.status(401).json({ error: 'Session expired or revoked' });
+    }
+
+    const presentedHash = authService.sha256Hex(refreshToken);
+    if (presentedHash !== record.refresh_token_hash) {
+      await ref.update({
+        revoked: true,
+        revoked_at: now.toISOString(),
+        revoked_reason: 'refresh_token_mismatch',
+      });
+      return res.status(401).json({ error: 'Invalid refresh token' });
+    }
+
+    const found = await findEmployeeByIdentifier(record.employee_id || record.email);
+    const emp = found ? found.data : null;
+    const docId = found ? found.docId : (record.employee_doc_id || record.employee_id);
+    if (emp) {
+      const status = String(emp.status || '').trim().toLowerCase();
+      if (status === 'inactive' || status === 'terminated' || status === 'exited') {
+        await ref.update({
+          revoked: true,
+          revoked_at: now.toISOString(),
+          revoked_reason: 'account_inactive',
+        });
+        return res.status(403).json({ error: 'Account is inactive' });
+      }
+    }
+
+    const newRefreshToken = authService.generateOpaqueToken(32);
+    const newRefreshHash = authService.sha256Hex(newRefreshToken);
+    const accessExpiresAt = new Date(now.getTime() + authService.ACCESS_TOKEN_TTL_MS);
+
+    const userType = String((emp && emp.user_type) || record.user_type || 'EMPLOYEE').trim();
+    const isSuperAdmin = emp
+      ? isSuperAdminUser(userType, emp.is_super_admin, emp.role)
+      : false;
+    const permissions = emp ? parsePermissions(emp.access_permissions) : [];
+
+    const accessToken = authService.signAccessToken({
+      subject: record.employee_id || record.email,
+      email: record.email || '',
+      role: userType,
+      isSuperAdmin,
+      permissions,
+      sessionId: String(sessionId),
+      secret: authJwtSecret.value(),
+    });
+
+    await ref.update({
+      refresh_token_hash: newRefreshHash,
+      access_token_expires_at: accessExpiresAt.toISOString(),
+      last_refreshed_at: now.toISOString(),
+    });
+
+    const firebaseCustomToken = docId
+      ? await mintFirebaseCustomToken(docId, {
+          empId: record.employee_id || '',
+          empUid: record.employee_uid || record.employee_id || '',
+          userType,
+          isSuperAdmin,
+          permissions,
+        })
+      : null;
+
+    return res.status(200).json({
+      session_id: sessionId,
+      employee_id: record.employee_id,
+      employee_uid: record.employee_uid,
+      email: record.email,
+      user_type: userType,
+      access_token: accessToken,
+      refresh_token: newRefreshToken,
+      access_token_expires_at: accessExpiresAt.toISOString(),
+      refresh_token_expires_at: refreshExpiresAt.toISOString(),
+      firebase_custom_token: firebaseCustomToken,
+    });
+  }
+);
+
+exports.authValidateSession = onRequest(
+  { invoker: 'public', secrets: [authJwtSecret] },
+  async (req, res) => {
+    setCors(res);
+    if (req.method === 'OPTIONS') return res.status(204).send('');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+    const claims = await authenticateAccessRequest(req, authJwtSecret.value());
+    if (!claims) {
+      return res.status(401).json({ valid: false, error: 'Unauthorized' });
+    }
+
+    const { session_id: sessionId } = req.body || {};
+    if (sessionId && String(sessionId) !== String(claims.sid)) {
+      return res.status(401).json({ valid: false, error: 'Session mismatch' });
+    }
+
+    return res.status(200).json({
+      valid: true,
+      session_id: claims.sid,
+      subject: claims.sub,
+    });
+  }
+);
+
+exports.authLogout = onRequest(
+  { invoker: 'public' },
+  async (req, res) => {
   setCors(res);
   if (req.method === 'OPTIONS') return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -603,99 +755,174 @@ exports.authLogout = onRequest(async (req, res) => {
   return res.status(200).json({ ok: true });
 });
 
-exports.authRevokeSession = onRequest(async (req, res) => {
-  setCors(res);
-  if (req.method === 'OPTIONS') return res.status(204).send('');
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+exports.authRevokeSession = onRequest(
+  { invoker: 'public', secrets: [authJwtSecret] },
+  async (req, res) => {
+    setCors(res);
+    if (req.method === 'OPTIONS') return res.status(204).send('');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const token = extractBearerToken(req);
-  const claims = authService.verifyAccessToken(token);
-  if (!claims) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
+    const claims = await authenticateAccessRequest(req, authJwtSecret.value());
+    if (!claims) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
 
-  const { session_id: sessionId, employee_id: employeeId, reason = 'admin_revoked' } =
-    req.body || {};
-  const isAdmin =
-    claims.is_super_admin === true ||
-    String(claims.role || '').trim().toUpperCase() === 'ADMIN';
+    const { session_id: sessionId, employee_id: employeeId, reason = 'admin_revoked' } =
+      req.body || {};
+    const isAdmin = isAdminClaims(claims);
 
-  if (employeeId) {
-    if (!isAdmin && String(employeeId) !== String(claims.sub)) {
+    if (employeeId) {
+      if (!isAdmin && String(employeeId) !== String(claims.sub)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const snap = await db
+        .collection('auth_sessions')
+        .where('employee_id', '==', String(employeeId))
+        .where('revoked', '==', false)
+        .get();
+      const batch = db.batch();
+      const nowIso = new Date().toISOString();
+      for (const doc of snap.docs) {
+        batch.update(doc.ref, {
+          revoked: true,
+          revoked_at: nowIso,
+          revoked_reason: String(reason),
+        });
+      }
+      await batch.commit();
+      return res.status(200).json({ ok: true, revoked_count: snap.size });
+    }
+
+    if (!sessionId) {
+      return res.status(400).json({ error: 'session_id or employee_id is required' });
+    }
+
+    const ref = db.collection('auth_sessions').doc(String(sessionId));
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Session not found' });
+    }
+    const rec = snap.data() || {};
+    if (!isAdmin && rec.employee_id !== claims.sub) {
       return res.status(403).json({ error: 'Forbidden' });
     }
-    const snap = await db
-      .collection('auth_sessions')
-      .where('employee_id', '==', String(employeeId))
-      .where('revoked', '==', false)
-      .get();
-    const batch = db.batch();
-    const nowIso = new Date().toISOString();
-    for (const doc of snap.docs) {
-      batch.update(doc.ref, {
-        revoked: true,
-        revoked_at: nowIso,
-        revoked_reason: String(reason),
-      });
+
+    await ref.update({
+      revoked: true,
+      revoked_at: new Date().toISOString(),
+      revoked_reason: String(reason),
+    });
+
+    return res.status(200).json({ ok: true });
+  }
+);
+
+exports.authViewEmployeePassword = onRequest(
+  { invoker: 'public', secrets: [authAppSecret, authJwtSecret] },
+  async (req, res) => {
+    setCors(res);
+    if (req.method === 'OPTIONS') return res.status(204).send('');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+    const claims = await authenticateAccessRequest(req, authJwtSecret.value());
+    if (!claims) {
+      return res.status(401).json({ error: 'Unauthorized' });
     }
-    await batch.commit();
-    return res.status(200).json({ ok: true, revoked_count: snap.size });
+
+    if (!isAdminClaims(claims)) {
+      return res.status(403).json({ error: 'Forbidden: Admin access required' });
+    }
+
+    const { employee_id: employeeId } = req.body || {};
+    if (!employeeId) {
+      return res.status(400).json({ error: 'employee_id is required' });
+    }
+
+    const found = await findEmployeeByIdentifier(employeeId);
+    if (!found) {
+      return res.status(404).json({ error: 'Employee not found' });
+    }
+    const { docId, data: emp } = found;
+    const secrets = await getEmployeeSecretRecord(docId, emp);
+
+    const password = secrets.encrypted_password
+      ? authService.decryptPasswordForAdmin(secrets.encrypted_password, authAppSecret.value())
+      : secrets.temporary_password || null;
+
+    return res.status(200).json({
+      employee_id: emp.employee_id || docId,
+      password,
+    });
   }
+);
 
-  if (!sessionId) {
-    return res.status(400).json({ error: 'session_id or employee_id is required' });
+exports.authSetEmployeePassword = onRequest(
+  { invoker: 'public', secrets: [authAppSecret, authJwtSecret] },
+  async (req, res) => {
+    setCors(res);
+    if (req.method === 'OPTIONS') return res.status(204).send('');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+    const claims = await authenticateAccessRequest(req, authJwtSecret.value());
+    if (!claims) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const canManageEmployees =
+      isAdminClaims(claims) ||
+      hasPermission(
+        {
+          isSuperAdmin: claims.is_super_admin === true,
+          accessPermissions: parsePermissions(claims.permissions),
+        },
+        'Employee Management'
+      );
+    if (!canManageEmployees) {
+      return res.status(403).json({ error: 'Forbidden: Admin or Employee Management access required' });
+    }
+
+    const { employee_id: employeeId, password } = req.body || {};
+    const cleanPassword = String(password || '').trim();
+    if (!employeeId || cleanPassword.length < 6) {
+      return res.status(400).json({ error: 'employee_id and password (min 6 chars) are required' });
+    }
+
+    const found = await findEmployeeByIdentifier(employeeId);
+    if (!found) {
+      return res.status(404).json({ error: 'Employee not found' });
+    }
+    const { docId, data: emp } = found;
+
+    const passwordHash = authService.hashPassword(cleanPassword);
+    const encryptedPassword = authService.encryptPasswordForAdmin(
+      cleanPassword,
+      authAppSecret.value()
+    );
+
+    const empId = String(emp.employee_id || docId).trim();
+    const empUid = String(emp.employee_uid || empId).trim();
+
+    await db.collection('employee_secrets').doc(docId).set(
+      {
+        employee_doc_id: docId,
+        employee_id: empId,
+        employee_uid: empUid,
+        password_hash: passwordHash,
+        encrypted_password: encryptedPassword,
+        updated_at: admin.firestore.FieldValue.serverTimestamp(),
+        updated_by: String(claims.sub || ''),
+      },
+      { merge: true }
+    );
+
+    await db.collection('employees').doc(docId).set(
+      {
+        temporary_password: '',
+        updated_at: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return res.status(200).json({ ok: true, employee_id: empId });
   }
-
-  const ref = db.collection('auth_sessions').doc(String(sessionId));
-  const snap = await ref.get();
-  if (!snap.exists) {
-    return res.status(404).json({ error: 'Session not found' });
-  }
-  const rec = snap.data() || {};
-  if (!isAdmin && rec.employee_id !== claims.sub) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
-
-  await ref.update({
-    revoked: true,
-    revoked_at: new Date().toISOString(),
-    revoked_reason: String(reason),
-  });
-
-  return res.status(200).json({ ok: true });
-});
-
-exports.authViewEmployeePassword = onRequest(async (req, res) => {
-  setCors(res);
-  if (req.method === 'OPTIONS') return res.status(204).send('');
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-
-  const token = extractBearerToken(req);
-  const claims = authService.verifyAccessToken(token);
-  if (!claims) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
-  const isAdmin =
-    claims.is_super_admin === true ||
-    String(claims.role || '').trim().toUpperCase() === 'ADMIN';
-  if (!isAdmin) {
-    return res.status(403).json({ error: 'Forbidden: Admin access required' });
-  }
-
-  const { employee_id: employeeId } = req.body || {};
-  if (!employeeId) {
-    return res.status(400).json({ error: 'employee_id is required' });
-  }
-
-  const emp = await findEmployeeByIdentifier(employeeId);
-  if (!emp) {
-    return res.status(404).json({ error: 'Employee not found' });
-  }
-
-  const password = emp.encrypted_password
-    ? authService.decryptPasswordForAdmin(emp.encrypted_password)
-    : emp.temporary_password || null;
-
-  return res.status(200).json({ employee_id: emp.employee_id, password });
-});
+);

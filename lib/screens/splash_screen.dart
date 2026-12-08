@@ -151,11 +151,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     if (!mounted) return;
     if (session != null) {
       context.go('/module-dashboard');
-      return;
-    }
-    final email = ref.read(currentUserEmailProvider);
-    if (email != null && email.trim().isNotEmpty) {
-      context.go('/module-dashboard');
     } else {
       context.go('/login');
     }
