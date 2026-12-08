@@ -3,10 +3,10 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
-  cloud_firestore
   desktop_drop
   file_selector_windows
   firebase_core
+  cloud_firestore
   firebase_storage
   flutter_sound
   flutter_tts
