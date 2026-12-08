@@ -12,6 +12,7 @@ abstract class EmployeeRepository {
   Future<List<Employee>> getAllEmployees({bool forceRefresh = false});
   Future<Employee?> getEmployeeById(int id);
   Future<Employee?> getEmployeeByUid(String uid);
+  Future<Employee?> getEmployeeByUuid(String uuid);
   Future<Employee> addEmployee(Employee employee);
   Future<void> updateEmployee(Employee employee);
   Future<void> updateBulkLeavePolicy({

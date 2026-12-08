@@ -448,7 +448,16 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
         }
       });
     }
-    final attendanceAsync = ref.watch(attendanceRecordsProvider(currentEmp.id));
+    final empCode = currentEmp.employeeCode.isNotEmpty
+        ? currentEmp.employeeCode
+        : currentEmp.employeeId;
+    final attendanceAsync = ref.watch(
+      attendanceRecordsForEmployeeProvider((
+        employeeId: currentEmp.id,
+        employeeCode: empCode,
+        employeeUuid: currentEmp.employeeUuid,
+      )),
+    );
     final todayAttendanceAsync = ref.watch(todayAttendanceRecordProvider(currentEmp.id));
     final leaveAsync = ref.watch(attendanceLeaveRequestsProvider(currentEmp.id));
     final userLeaveRequestsAsync = ref.watch(leaveRequestsProvider(currentEmp.id));
@@ -533,7 +542,20 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
   }
 
   Future<void> _refreshAllData(int employeeId) async {
+    final currentEmp = ref.read(currentEmployeeProvider);
     ref.invalidate(attendanceRecordsProvider(employeeId));
+    if (currentEmp != null) {
+      final empCode = currentEmp.employeeCode.isNotEmpty
+          ? currentEmp.employeeCode
+          : currentEmp.employeeId;
+      ref.invalidate(
+        attendanceRecordsForEmployeeProvider((
+          employeeId: currentEmp.id,
+          employeeCode: empCode,
+          employeeUuid: currentEmp.employeeUuid,
+        )),
+      );
+    }
     ref.invalidate(allAttendanceRecordsProvider);
     ref.invalidate(todayAttendanceRecordProvider(employeeId));
     ref.invalidate(attendanceLeaveRequestsProvider(employeeId));

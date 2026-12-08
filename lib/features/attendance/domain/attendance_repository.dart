@@ -19,6 +19,11 @@ class AttendanceVerificationResult {
 
 abstract class AttendanceRepository {
   Future<List<AttendanceRecord>> getAttendanceRecords(int employeeId);
+  Future<List<AttendanceRecord>> getAttendanceRecordsForEmployee({
+    required int employeeId,
+    required String employeeCode,
+    String employeeUuid = '',
+  });
   Future<List<AttendanceRecord>> getAllAttendanceRecords();
   Future<AttendanceRecord?> getAttendanceRecordForDate(int employeeId, String date);
   Future<AttendanceRecord?> getActiveAttendanceRecord(int employeeId);

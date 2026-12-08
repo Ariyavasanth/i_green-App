@@ -212,6 +212,9 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
   }) {
     final empId = (data['employee_id'] as String?)?.trim() ?? '';
     final empUid = (data['employee_uid'] as String?)?.trim() ?? empId;
+    final empUuid = (data['employee_uuid'] as String?)?.trim() ?? '';
+    final empCode = (data['employee_code'] as String?)?.trim() ?? empId;
+    final orgId = (data['organization_id'] as String?)?.trim() ?? '';
     final email = (data['email_address'] as String?)?.trim() ?? '';
     final userType = (data['user_type'] as String?)?.trim() ?? 'EMPLOYEE';
     final upperType = userType.toUpperCase();
@@ -235,6 +238,9 @@ class FirebaseAuthenticationRepository implements AuthenticationRepository {
       sessionId: sessionId,
       employeeId: empId,
       employeeUid: empUid,
+      employeeUuid: empUuid,
+      employeeCode: empCode,
+      organizationId: orgId,
       email: email,
       userType: userType,
       accessToken: accessToken,

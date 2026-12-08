@@ -447,6 +447,24 @@ async function findEmployeeByIdentifier(identifier) {
     return { docId: byEmpUid.docs[0].id, data: byEmpUid.docs[0].data() };
   }
 
+  const byEmpUuid = await db
+    .collection('employees')
+    .where('employee_uuid', '==', String(identifier || '').trim())
+    .limit(1)
+    .get();
+  if (!byEmpUuid.empty) {
+    return { docId: byEmpUuid.docs[0].id, data: byEmpUuid.docs[0].data() };
+  }
+
+  const byEmpCode = await db
+    .collection('employees')
+    .where('employee_code', '==', clean.toUpperCase())
+    .limit(1)
+    .get();
+  if (!byEmpCode.empty) {
+    return { docId: byEmpCode.docs[0].id, data: byEmpCode.docs[0].data() };
+  }
+
   return null;
 }
 
@@ -491,11 +509,17 @@ async function authenticateAccessRequest(req, jwtSecret) {
   return claims;
 }
 
-async function mintFirebaseCustomToken(docId, { empId, empUid, userType, isSuperAdmin, permissions }) {
+async function mintFirebaseCustomToken(
+  docId,
+  { empId, empUid, empUuid = '', empCode = '', orgId = '', userType, isSuperAdmin, permissions }
+) {
   try {
     return await admin.auth().createCustomToken(String(docId), {
       employee_id: empId,
       employee_uid: empUid,
+      ...(empUuid ? { employee_uuid: empUuid } : {}),
+      ...(empCode ? { employee_code: empCode } : {}),
+      ...(orgId ? { organization_id: orgId } : {}),
       user_type: userType,
       is_super_admin: Boolean(isSuperAdmin),
       access_permissions: permissions,
@@ -549,6 +573,9 @@ exports.authLogin = onRequest(
 
     const empId = String(emp.employee_id || docId).trim();
     const empUid = String(emp.employee_uid || empId).trim();
+    const empUuid = String(emp.employee_uuid || '').trim();
+    const empCode = String(emp.employee_code || empId).trim();
+    const orgId = String(emp.organization_id || '').trim();
     const email = String(emp.email_address || '').trim();
     const userType = String(emp.user_type || 'EMPLOYEE').trim();
     const isSuperAdmin = isSuperAdminUser(userType, emp.is_super_admin, emp.role);
@@ -569,6 +596,9 @@ exports.authLogin = onRequest(
       employee_doc_id: docId,
       employee_id: empId,
       employee_uid: empUid,
+      employee_uuid: empUuid,
+      employee_code: empCode,
+      organization_id: orgId,
       email,
       user_type: userType,
       refresh_token_hash: refreshHash,
@@ -585,6 +615,9 @@ exports.authLogin = onRequest(
     const firebaseCustomToken = await mintFirebaseCustomToken(docId, {
       empId,
       empUid,
+      empUuid,
+      empCode,
+      orgId,
       userType,
       isSuperAdmin,
       permissions,
@@ -594,6 +627,9 @@ exports.authLogin = onRequest(
       session_id: sessionId,
       employee_id: empId,
       employee_uid: empUid,
+      employee_uuid: empUuid,
+      employee_code: empCode,
+      organization_id: orgId,
       email,
       user_type: userType,
       access_token: accessToken,
@@ -681,10 +717,17 @@ exports.authRefresh = onRequest(
       last_refreshed_at: now.toISOString(),
     });
 
+    const empUuid = String((emp && emp.employee_uuid) || record.employee_uuid || '').trim();
+    const empCode = String((emp && (emp.employee_code || emp.employee_id)) || record.employee_code || record.employee_id || '').trim();
+    const orgId = String((emp && emp.organization_id) || record.organization_id || '').trim();
+
     const firebaseCustomToken = docId
       ? await mintFirebaseCustomToken(docId, {
           empId: record.employee_id || '',
           empUid: record.employee_uid || record.employee_id || '',
+          empUuid,
+          empCode,
+          orgId,
           userType,
           isSuperAdmin,
           permissions,
@@ -695,6 +738,9 @@ exports.authRefresh = onRequest(
       session_id: sessionId,
       employee_id: record.employee_id,
       employee_uid: record.employee_uid,
+      employee_uuid: empUuid,
+      employee_code: empCode,
+      organization_id: orgId,
       email: record.email,
       user_type: userType,
       access_token: accessToken,
@@ -901,12 +947,18 @@ exports.authSetEmployeePassword = onRequest(
 
     const empId = String(emp.employee_id || docId).trim();
     const empUid = String(emp.employee_uid || empId).trim();
+    const empUuid = String(emp.employee_uuid || '').trim();
+    const empCode = String(emp.employee_code || empId).trim();
+    const orgId = String(emp.organization_id || '').trim();
 
     await db.collection('employee_secrets').doc(docId).set(
       {
         employee_doc_id: docId,
         employee_id: empId,
         employee_uid: empUid,
+        ...(empUuid ? { employee_uuid: empUuid } : {}),
+        ...(empCode ? { employee_code: empCode } : {}),
+        ...(orgId ? { organization_id: orgId } : {}),
         password_hash: passwordHash,
         encrypted_password: encryptedPassword,
         updated_at: admin.firestore.FieldValue.serverTimestamp(),

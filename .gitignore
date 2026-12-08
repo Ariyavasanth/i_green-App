@@ -53,3 +53,4 @@ app.*.map.json
 secrets.properties
 scripts/serviceAccountKey.json
 backups/firestore_backup_*.json
+backups/pre_phase2_backup_*.json

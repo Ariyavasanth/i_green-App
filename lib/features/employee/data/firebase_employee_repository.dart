@@ -265,9 +265,10 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     final resolvedId = resolveEmployeeIntegerId(docId, currentId);
     mutableMap['id'] = resolvedId;
 
-    // Read employeeId directly from Firestore, falling back to docId if empty
+    // Read employeeId / employee_code directly from Firestore, falling back to docId if empty
     final origStoredEmpId = (mutableMap['employee_id'] as String? ?? '').trim();
-    String rawEmpId = origStoredEmpId;
+    final origStoredEmpCode = (mutableMap['employee_code'] as String? ?? '').trim();
+    String rawEmpId = origStoredEmpId.isNotEmpty ? origStoredEmpId : origStoredEmpCode;
     if (rawEmpId.isEmpty) {
       rawEmpId = docId.trim();
     }
@@ -276,6 +277,9 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       rawEmpId = rawEmpId.replaceAll(' - ', '-');
     }
     mutableMap['employee_id'] = rawEmpId;
+    if (origStoredEmpCode.isEmpty) {
+      mutableMap['employee_code'] = rawEmpId;
+    }
 
     // Convert Firestore native array lists back to JSON strings for domain model compatibility
     if (mutableMap['education_items'] is List) {
@@ -603,6 +607,42 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     return null;
   }
 
+  static final Random _secureRandom = Random.secure();
+
+  static String _generateUuidV4() {
+    final bytes = List<int>.generate(16, (_) => _secureRandom.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+    return '${hex(bytes[0])}${hex(bytes[1])}${hex(bytes[2])}${hex(bytes[3])}-'
+        '${hex(bytes[4])}${hex(bytes[5])}-'
+        '${hex(bytes[6])}${hex(bytes[7])}-'
+        '${hex(bytes[8])}${hex(bytes[9])}-'
+        '${hex(bytes[10])}${hex(bytes[11])}${hex(bytes[12])}${hex(bytes[13])}${hex(bytes[14])}${hex(bytes[15])}';
+  }
+
+  @override
+  Future<Employee?> getEmployeeByUuid(String uuid) async {
+    final cleanUuid = uuid.trim();
+    if (cleanUuid.isEmpty) return null;
+
+    final inMem = _memoryEmployees
+        .where((e) => e.employeeUuid.isNotEmpty && e.employeeUuid == cleanUuid)
+        .firstOrNull;
+    if (inMem != null) return inMem;
+    if (isInMemory) return null;
+
+    final snap = await _employeesRef
+        .where('employee_uuid', isEqualTo: cleanUuid)
+        .limit(1)
+        .get();
+    if (snap.docs.isNotEmpty) {
+      final d = snap.docs.first;
+      return _employeeFromFirestore(d.data(), d.id);
+    }
+    return null;
+  }
+
   @override
   Future<Employee> addEmployee(Employee employee) async {
     await _validateReportingManager(employee, isUpdate: false);
@@ -628,8 +668,20 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     final pendingPassword = employee.temporaryPassword.trim();
     final docId = emp.employeeId;
     final permanentUid = emp.employeeUid.isNotEmpty ? emp.employeeUid : docId;
+    final resolvedUuid = emp.employeeUuid.trim().isNotEmpty
+        ? emp.employeeUuid.trim()
+        : _generateUuidV4();
+    final resolvedCode = emp.employeeCode.trim().isNotEmpty
+        ? emp.employeeCode.trim()
+        : docId;
+    final resolvedOrgId = emp.organizationId.trim().isNotEmpty
+        ? emp.organizationId.trim()
+        : (isInMemory ? '' : await _resolveOrgId(emp.organizationName));
     emp = emp.copyWith(
       employeeUid: permanentUid,
+      employeeUuid: resolvedUuid,
+      employeeCode: resolvedCode,
+      organizationId: resolvedOrgId,
       temporaryPassword: '',
       passwordHash: '',
       encryptedPassword: '',
@@ -758,7 +810,38 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
     }
 
     final existingUid = emp.employeeUid.isNotEmpty ? emp.employeeUid : docId;
-    emp = emp.copyWith(employeeUid: existingUid);
+    var existingUuid = emp.employeeUuid.trim();
+    var resolvedOrgId = emp.organizationId.trim();
+    if (existingUuid.isEmpty || resolvedOrgId.isEmpty) {
+      try {
+        final existingDoc = await _employeesRef.doc(docId).get();
+        final existingData = existingDoc.data();
+        if (existingData != null) {
+          if (existingUuid.isEmpty) {
+            existingUuid =
+                (existingData['employee_uuid'] as String? ?? '').trim();
+          }
+          if (resolvedOrgId.isEmpty) {
+            resolvedOrgId =
+                (existingData['organization_id'] as String? ?? '').trim();
+          }
+        }
+      } catch (_) {}
+    }
+    if (existingUuid.isEmpty) {
+      existingUuid = _generateUuidV4();
+    }
+    if (resolvedOrgId.isEmpty) {
+      resolvedOrgId = await _resolveOrgId(emp.organizationName);
+    }
+    final resolvedCode =
+        emp.employeeCode.trim().isNotEmpty ? emp.employeeCode.trim() : docId;
+    emp = emp.copyWith(
+      employeeUid: existingUid,
+      employeeUuid: existingUuid,
+      employeeCode: resolvedCode,
+      organizationId: resolvedOrgId,
+    );
 
     final data = _employeeToFirestore(emp);
     await _employeesRef.doc(docId).set(data, SetOptions(merge: true));
@@ -2186,6 +2269,24 @@ class FirebaseEmployeeRepository implements EmployeeRepository {
       if (id > maxId) maxId = id;
     }
     return maxId + 1;
+  }
+
+  /// Resolves the organization's document ID from Firestore by organization name.
+  Future<String> _resolveOrgId([String? orgName]) async {
+    if (isInMemory) return '';
+    try {
+      Query<Map<String, dynamic>> query = _firestore.collection('organizations');
+      if (orgName != null && orgName.trim().isNotEmpty) {
+        query = query.where('name', isEqualTo: orgName.trim());
+      } else {
+        return '';
+      }
+      final snap = await query.limit(1).get();
+      if (snap.docs.isNotEmpty) {
+        return snap.docs.first.id.trim();
+      }
+    } catch (_) {}
+    return '';
   }
 
   /// Resolves the organization's dynamic employee ID prefix from Firestore (e.g. "IGT", "ABC").

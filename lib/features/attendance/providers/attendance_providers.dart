@@ -16,6 +16,17 @@ final attendanceRecordsProvider = FutureProvider.family<List<AttendanceRecord>, 
   (ref, employeeId) => ref.watch(attendanceRepositoryProvider).getAttendanceRecords(employeeId),
 );
 
+final attendanceRecordsForEmployeeProvider = FutureProvider.family<
+  List<AttendanceRecord>,
+  ({int employeeId, String employeeCode, String employeeUuid})
+>(
+  (ref, key) => ref.watch(attendanceRepositoryProvider).getAttendanceRecordsForEmployee(
+    employeeId: key.employeeId,
+    employeeCode: key.employeeCode,
+    employeeUuid: key.employeeUuid,
+  ),
+);
+
 final allAttendanceRecordsProvider = FutureProvider<List<AttendanceRecord>>(
   (ref) => ref.watch(attendanceRepositoryProvider).getAllAttendanceRecords(),
 );

@@ -479,25 +479,68 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
 
   @override
   Future<List<AttendanceRecord>> getAttendanceRecords(int employeeId) async {
-    List<AttendanceRecord> firestoreList = [];
     final emp = await _getEmployeeById(employeeId);
     final empCode = emp?.employeeId.trim().toUpperCase() ?? '';
+    return getAttendanceRecordsForEmployee(
+      employeeId: employeeId,
+      employeeCode: empCode,
+      employeeUuid: emp?.employeeUuid ?? '',
+    );
+  }
+
+  static bool _isLegacyEmpCodeAlias({
+    required String targetCode,
+    required String docCode,
+    required int targetNumericId,
+  }) {
+    if (targetCode.isEmpty || docCode.isEmpty) return false;
+    // Only alias legacy EMP-XXXX records for primary-org IGT-XXXX employees
+    // so distinct organizations sharing a sequence number (e.g. INGT-0001) never collide.
+    if (!targetCode.startsWith('IGT-') || !docCode.startsWith('EMP-')) {
+      return false;
+    }
+    final targetDigits =
+        int.tryParse(targetCode.replaceAll(RegExp(r'\D'), '')) ?? targetNumericId;
+    final docDigits = int.tryParse(docCode.replaceAll(RegExp(r'\D'), '')) ?? 0;
+    return targetDigits > 0 && docDigits == targetDigits;
+  }
+
+  @override
+  Future<List<AttendanceRecord>> getAttendanceRecordsForEmployee({
+    required int employeeId,
+    required String employeeCode,
+    String employeeUuid = '',
+  }) async {
+    List<AttendanceRecord> firestoreList = [];
+    final empCode = employeeCode.trim().toUpperCase();
+    final empUuid = employeeUuid.trim();
 
     // Fire auto-resolve in background without blocking initial screen load
     unawaited(autoResolveMissingCheckOuts(employeeId: employeeId));
 
     try {
       final List<QueryDocumentSnapshot<Map<String, dynamic>>> docs = [];
-      if (employeeId != 0) {
-        final idSnap = await _recordsRef.where('employee_id', isEqualTo: employeeId).get();
-        docs.addAll(idSnap.docs);
+      void addUniqueDocs(Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> items) {
+        for (final cd in items) {
+          if (!docs.any((d) => d.id == cd.id)) {
+            docs.add(cd);
+          }
+        }
+      }
+
+      if (empUuid.isNotEmpty) {
+        final uuidSnap = await _recordsRef.where('employee_uuid', isEqualTo: empUuid).get();
+        addUniqueDocs(uuidSnap.docs);
+      }
+
+      if (employeeId != 0 || empCode.isNotEmpty) {
+        if (employeeId != 0) {
+          final idSnap = await _recordsRef.where('employee_id', isEqualTo: employeeId).get();
+          addUniqueDocs(idSnap.docs);
+        }
         if (empCode.isNotEmpty) {
           final codeSnap = await _recordsRef.where('employee_code', isEqualTo: empCode).get();
-          for (final cd in codeSnap.docs) {
-            if (!docs.any((d) => d.id == cd.id)) {
-              docs.add(cd);
-            }
-          }
+          addUniqueDocs(codeSnap.docs);
         }
       } else {
         final allSnap = await _recordsRef.get();
@@ -508,15 +551,30 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
         final data = doc.data();
         final docEmpIdNum = _extractDocEmpId(data);
         final docEmpCode = _extractDocEmpCode(data);
+        final docEmpUuid = (data['employee_uuid'] ?? '').toString().trim();
 
-        // Strict isolation: if document has an explicit string code that belongs to a different employee, skip it!
-        if (empCode.isNotEmpty && docEmpCode.isNotEmpty && docEmpCode != empCode) {
+        if (empUuid.isNotEmpty && docEmpUuid.isNotEmpty && docEmpUuid == empUuid) {
+          firestoreList.add(AttendanceRecord.fromMap(data));
           continue;
         }
 
-        final matchesEmp = (empCode.isNotEmpty && docEmpCode == empCode) ||
+        final isLegacyAlias = _isLegacyEmpCodeAlias(
+          targetCode: empCode,
+          docCode: docEmpCode,
+          targetNumericId: employeeId,
+        );
+
+        // Strict isolation: skip records explicitly tagged for another employee code
+        if (empCode.isNotEmpty &&
+            docEmpCode.isNotEmpty &&
+            docEmpCode != empCode &&
+            !isLegacyAlias) {
+          continue;
+        }
+
+        final matchesEmp = (empCode.isNotEmpty && (docEmpCode == empCode || isLegacyAlias)) ||
             (employeeId != 0 && docEmpIdNum == employeeId && (docEmpCode.isEmpty || docEmpCode == empCode)) ||
-            (employeeId == 0);
+            (employeeId == 0 && empCode.isEmpty);
 
         if (matchesEmp) {
           firestoreList.add(AttendanceRecord.fromMap(data));
@@ -527,10 +585,17 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     final combinedMap = <String, AttendanceRecord>{};
     for (final r in _localMemoryCache.values) {
       final rCode = r.employeeCode.trim().toUpperCase();
-      if (empCode.isNotEmpty && rCode.isNotEmpty && rCode != empCode) {
+      final isLegacyAlias = _isLegacyEmpCodeAlias(
+        targetCode: empCode,
+        docCode: rCode,
+        targetNumericId: employeeId,
+      );
+      if (empCode.isNotEmpty && rCode.isNotEmpty && rCode != empCode && !isLegacyAlias) {
         continue;
       }
-      if (r.employeeId == employeeId || (empCode.isNotEmpty && rCode == empCode) || employeeId == 0) {
+      if ((empCode.isNotEmpty && (rCode == empCode || isLegacyAlias)) ||
+          (employeeId != 0 && r.employeeId == employeeId && (rCode.isEmpty || rCode == empCode)) ||
+          (employeeId == 0 && empCode.isEmpty)) {
         final key = r.employeeCode.isNotEmpty ? '${r.employeeCode}_${r.date}' : '${r.employeeId}_${r.date}';
         combinedMap[key] = r;
       }

@@ -4,6 +4,9 @@ class AuthSession {
     required this.sessionId,
     required this.employeeId,
     required this.employeeUid,
+    this.employeeUuid = '',
+    this.employeeCode = '',
+    this.organizationId = '',
     required this.email,
     required this.userType,
     required this.accessToken,
@@ -21,6 +24,9 @@ class AuthSession {
   final String sessionId;
   final String employeeId;
   final String employeeUid;
+  final String employeeUuid;
+  final String employeeCode;
+  final String organizationId;
   final String email;
   final String userType;
   final String accessToken;
@@ -50,6 +56,9 @@ class AuthSession {
     String? sessionId,
     String? employeeId,
     String? employeeUid,
+    String? employeeUuid,
+    String? employeeCode,
+    String? organizationId,
     String? email,
     String? userType,
     String? accessToken,
@@ -67,6 +76,9 @@ class AuthSession {
       sessionId: sessionId ?? this.sessionId,
       employeeId: employeeId ?? this.employeeId,
       employeeUid: employeeUid ?? this.employeeUid,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
+      employeeCode: employeeCode ?? this.employeeCode,
+      organizationId: organizationId ?? this.organizationId,
       email: email ?? this.email,
       userType: userType ?? this.userType,
       accessToken: accessToken ?? this.accessToken,
@@ -87,6 +99,9 @@ class AuthSession {
         'session_id': sessionId,
         'employee_id': employeeId,
         'employee_uid': employeeUid,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
+        if (employeeCode.isNotEmpty) 'employee_code': employeeCode,
+        if (organizationId.isNotEmpty) 'organization_id': organizationId,
         'email': email,
         'user_type': userType,
         'access_token': accessToken,
@@ -122,6 +137,10 @@ class AuthSession {
       sessionId: map['session_id'] as String? ?? '',
       employeeId: map['employee_id'] as String? ?? '',
       employeeUid: map['employee_uid'] as String? ?? '',
+      employeeUuid: map['employee_uuid'] as String? ?? '',
+      employeeCode:
+          map['employee_code'] as String? ?? (map['employee_id'] as String? ?? ''),
+      organizationId: map['organization_id'] as String? ?? '',
       email: map['email'] as String? ?? '',
       userType: map['user_type'] as String? ?? '',
       accessToken: map['access_token'] as String? ?? '',

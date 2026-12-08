@@ -190,6 +190,15 @@ class MockAttendanceRepository implements AttendanceRepository {
   }
 
   @override
+  Future<List<AttendanceRecord>> getAttendanceRecordsForEmployee({
+    required int employeeId,
+    required String employeeCode,
+    String employeeUuid = '',
+  }) async {
+    return getAttendanceRecords(employeeId);
+  }
+
+  @override
   Future<List<AttendanceRecord>> getAllAttendanceRecords() async {
     return _storage.values.toList();
   }

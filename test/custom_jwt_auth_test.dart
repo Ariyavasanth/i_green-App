@@ -161,6 +161,14 @@ void main() {
       expect(created.temporaryPassword, isEmpty);
       expect(created.passwordHash, isEmpty);
       expect(created.encryptedPassword, isEmpty);
+      expect(created.employeeCode, equals('IGT-0010'));
+      expect(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+          caseSensitive: false,
+        ).hasMatch(created.employeeUuid),
+        isTrue,
+      );
 
       final admin = _buildEmployee(
         empId: 'IGT-0001',

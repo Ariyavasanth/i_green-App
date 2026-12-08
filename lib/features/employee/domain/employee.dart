@@ -117,6 +117,8 @@ class Employee {
     required this.id,
     required this.employeeId,
     this.employeeUid = '',
+    this.employeeUuid = '',
+    this.employeeCode = '',
     required this.firstName,
     required this.lastName,
     required this.emailAddress,
@@ -737,6 +739,8 @@ class Employee {
   final int id;
   final String employeeId;
   final String employeeUid;
+  final String employeeUuid;
+  final String employeeCode;
   final String firstName;
   final String lastName;
   final String emailAddress;
@@ -937,9 +941,13 @@ class Employee {
   }
 
   Map<String, dynamic> toMap() {
+    final resolvedCode =
+        employeeCode.trim().isNotEmpty ? employeeCode.trim() : employeeId.trim();
     return {
       if (id != 0) 'id': id,
       'employee_id': employeeId,
+      if (resolvedCode.isNotEmpty) 'employee_code': resolvedCode,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'first_name': firstName,
       'last_name': lastName,
       'email_address': emailAddress,
@@ -1087,10 +1095,14 @@ class Employee {
       Employee.fromMap(jsonDecode(source) as Map<String, dynamic>);
 
   factory Employee.fromMap(Map<String, dynamic> map) {
+    final rawEmpId = (map['employee_id'] ?? '').toString().trim();
+    final rawEmpCode = (map['employee_code'] ?? '').toString().trim();
     return Employee(
       id: map['id'] as int? ?? 0,
-      employeeId: map['employee_id'] as String? ?? '',
+      employeeId: rawEmpId.isNotEmpty ? rawEmpId : rawEmpCode,
       employeeUid: (map['employee_uid'] ?? map['uid'] ?? '').toString().trim(),
+      employeeUuid: (map['employee_uuid'] ?? '').toString().trim(),
+      employeeCode: rawEmpCode.isNotEmpty ? rawEmpCode : rawEmpId,
       firstName: map['first_name'] as String? ?? '',
       lastName: map['last_name'] as String? ?? '',
       emailAddress: map['email_address'] as String? ?? '',
@@ -1426,6 +1438,8 @@ class Employee {
     int? id,
     String? employeeId,
     String? employeeUid,
+    String? employeeUuid,
+    String? employeeCode,
     String? firstName,
     String? lastName,
     String? emailAddress,
@@ -1564,6 +1578,8 @@ class Employee {
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
       employeeUid: employeeUid ?? this.employeeUid,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
+      employeeCode: employeeCode ?? this.employeeCode,
       firstName: firstName ?? this.firstName,
       lastName: lastName ?? this.lastName,
       emailAddress: emailAddress ?? this.emailAddress,
@@ -1714,6 +1730,9 @@ class Employee {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! Employee) return false;
+    if (employeeUuid.isNotEmpty && other.employeeUuid.isNotEmpty) {
+      return employeeUuid == other.employeeUuid;
+    }
     if (employeeUid.isNotEmpty && other.employeeUid.isNotEmpty) {
       return employeeUid == other.employeeUid;
     }
@@ -1724,7 +1743,9 @@ class Employee {
   }
 
   @override
-  int get hashCode => employeeUid.isNotEmpty
-      ? employeeUid.hashCode
-      : (id != 0 ? id.hashCode : employeeId.trim().toUpperCase().hashCode);
+  int get hashCode => employeeUuid.isNotEmpty
+      ? employeeUuid.hashCode
+      : (employeeUid.isNotEmpty
+          ? employeeUid.hashCode
+          : (id != 0 ? id.hashCode : employeeId.trim().toUpperCase().hashCode));
 }
