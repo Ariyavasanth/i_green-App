@@ -87,12 +87,47 @@ class FirebaseProjectIncentiveRepository implements ProjectIncentiveRepository {
     return null;
   }
 
+  Future<List<String>> _resolveAssignedUuids(ProjectIncentiveRecord record) async {
+    if (record.assignedEmployeeUuids.isNotEmpty) {
+      return record.assignedEmployeeUuids;
+    }
+    if (record.assignedEmployeeIds.isEmpty) return const [];
+    try {
+      final snap = await _firestore.collection('employees').get();
+      final byKey = <String, String>{};
+      for (final d in snap.docs) {
+        final data = d.data();
+        final uuid = (data['employee_uuid'] ?? '').toString().trim();
+        if (uuid.isEmpty) continue;
+        byKey[d.id.trim().toUpperCase()] = uuid;
+        final code = (data['employee_code'] ?? data['employee_id'] ?? '').toString().trim().toUpperCase();
+        if (code.isNotEmpty) byKey[code] = uuid;
+        final numId = (data['id'] ?? '').toString().trim();
+        if (numId.isNotEmpty && numId != '0') byKey.putIfAbsent(numId, () => uuid);
+      }
+      final resolved = <String>[];
+      for (final raw in record.assignedEmployeeIds) {
+        final u = byKey[raw.trim().toUpperCase()] ?? byKey[raw.trim()];
+        if (u != null && u.isNotEmpty && !resolved.contains(u)) {
+          resolved.add(u);
+        }
+      }
+      return resolved;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   @override
   Future<void> saveIncentiveRecord(ProjectIncentiveRecord record) async {
-    final docId = record.id.isNotEmpty
-        ? record.id
-        : (record.projectId.isNotEmpty ? 'inc_${record.projectId}' : 'inc_${record.projectCode}');
-    await _recordsCollection.doc(docId).set(record.toJson(), SetOptions(merge: true));
+    final uuids = await _resolveAssignedUuids(record);
+    final enriched = uuids.isNotEmpty && record.assignedEmployeeUuids.isEmpty
+        ? record.copyWith(assignedEmployeeUuids: uuids)
+        : record;
+    final docId = enriched.id.isNotEmpty
+        ? enriched.id
+        : (enriched.projectId.isNotEmpty ? 'inc_${enriched.projectId}' : 'inc_${enriched.projectCode}');
+    await _recordsCollection.doc(docId).set(enriched.toJson(), SetOptions(merge: true));
   }
 
   @override

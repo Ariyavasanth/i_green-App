@@ -231,10 +231,23 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
     if (confirmed != true) return;
 
     await ref.read(siteVisitAttendanceRepositoryProvider).deleteVisit(record.id);
+    final currentEmp = ref.read(currentEmployeeProvider);
     ref.invalidate(allSiteVisitRecordsProvider(null));
-    ref.invalidate(siteVisitRecordsProvider((employeeId: record.employeeId, visitDate: record.visitDate)));
-    ref.invalidate(siteVisitRecordsProvider((employeeId: ref.read(currentEmployeeProvider)!.id, visitDate: _formatKey(DateTime.now()))));
-    ref.invalidate(siteVisitRecordsProvider((employeeId: ref.read(currentEmployeeProvider)!.id, visitDate: _formatKey(_selectedDate))));
+    ref.invalidate(siteVisitRecordsProvider);
+    if (currentEmp != null) {
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: currentEmp.id,
+        employeeUuid: currentEmp.employeeUuid,
+        employeeCode: currentEmp.employeeId,
+        visitDate: _formatKey(DateTime.now()),
+      )));
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: currentEmp.id,
+        employeeUuid: currentEmp.employeeUuid,
+        employeeCode: currentEmp.employeeId,
+        visitDate: _formatKey(_selectedDate),
+      )));
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Attendance removed.')),
@@ -317,6 +330,8 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
         SiteVisitRecord(
           id: 0,
           employeeId: employee.id,
+          employeeUuid: employee.employeeUuid,
+          employeeCode: employee.employeeId,
           employeeName: employee.fullName,
           siteName: siteName,
           projectCode: _selectedProjectCode,
@@ -333,8 +348,18 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
         ),
       );
 
-      ref.invalidate(siteVisitRecordsProvider((employeeId: employee.id, visitDate: _formatKey(DateTime.now()))));
-      ref.invalidate(siteVisitRecordsProvider((employeeId: employee.id, visitDate: _formatKey(_selectedDate))));
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: employee.id,
+        employeeUuid: employee.employeeUuid,
+        employeeCode: employee.employeeId,
+        visitDate: _formatKey(DateTime.now()),
+      )));
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: employee.id,
+        employeeUuid: employee.employeeUuid,
+        employeeCode: employee.employeeId,
+        visitDate: _formatKey(_selectedDate),
+      )));
       ref.invalidate(allSiteVisitRecordsProvider(null));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -362,7 +387,15 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
     if (_saving) return;
 
     final todayKey = _formatKey(DateTime.now());
-    final currentVisits = ref.read(siteVisitRecordsProvider((employeeId: employee.id, visitDate: todayKey))).value ?? [];
+    final currentVisits = ref
+            .read(siteVisitRecordsForEmployeeProvider((
+              employeeId: employee.id,
+              employeeUuid: employee.employeeUuid,
+              employeeCode: employee.employeeId,
+              visitDate: todayKey,
+            )))
+            .value ??
+        [];
     if (currentVisits.any((v) => v.siteName == 'Day Checkout')) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -407,6 +440,8 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
 
       await repo.saveDayCheckout(
         employeeId: employee.id,
+        employeeUuid: employee.employeeUuid,
+        employeeCode: employee.employeeId,
         employeeName: employee.fullName,
         visitDate: visitDate,
         visitTime: visitTime,
@@ -414,8 +449,18 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
         longitude: position.longitude,
       );
 
-      ref.invalidate(siteVisitRecordsProvider((employeeId: employee.id, visitDate: _formatKey(DateTime.now()))));
-      ref.invalidate(siteVisitRecordsProvider((employeeId: employee.id, visitDate: _formatKey(_selectedDate))));
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: employee.id,
+        employeeUuid: employee.employeeUuid,
+        employeeCode: employee.employeeId,
+        visitDate: _formatKey(DateTime.now()),
+      )));
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: employee.id,
+        employeeUuid: employee.employeeUuid,
+        employeeCode: employee.employeeId,
+        visitDate: _formatKey(_selectedDate),
+      )));
       ref.invalidate(allSiteVisitRecordsProvider(null));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -482,10 +527,20 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
     final todayKey = _formatKey(DateTime.now());
     final selectedKey = _formatKey(_selectedDate);
     final todayVisitsAsync = ref.watch(
-      siteVisitRecordsProvider((employeeId: currentEmp.id, visitDate: todayKey)),
+      siteVisitRecordsForEmployeeProvider((
+        employeeId: currentEmp.id,
+        employeeUuid: currentEmp.employeeUuid,
+        employeeCode: currentEmp.employeeId,
+        visitDate: todayKey,
+      )),
     );
     final selectedVisitsAsync = ref.watch(
-      siteVisitRecordsProvider((employeeId: currentEmp.id, visitDate: selectedKey)),
+      siteVisitRecordsForEmployeeProvider((
+        employeeId: currentEmp.id,
+        employeeUuid: currentEmp.employeeUuid,
+        employeeCode: currentEmp.employeeId,
+        visitDate: selectedKey,
+      )),
     );
     final allVisitsAsync = ref.watch(allSiteVisitRecordsProvider(null));
     final leaveAsync = ref.watch(leaveRequestsProvider(currentEmp.id));
@@ -500,17 +555,30 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
         data: (leaveRequests) => allVisitsAsync.when(
           loading: () => const Center(child: CircularProgressIndicator(color: Color(0xFF9CC70A))),
           error: (e, _) => Text('Error loading site visits: $e'),
-          data: (allVisits) => SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildCalendar(leaveRequests.cast<LeaveRequest>(), allVisits),
-                const SizedBox(height: 20),
-                _buildSelectedDaySection(selectedVisitsAsync),
-              ],
-            ),
-          ),
+          data: (allVisits) {
+            final currentUuid = currentEmp.employeeUuid.trim();
+            final currentCode = currentEmp.employeeId.trim().toUpperCase();
+            final empVisits = allVisits.where((v) {
+              if (currentUuid.isNotEmpty && v.employeeUuid.isNotEmpty) {
+                return v.employeeUuid == currentUuid;
+              }
+              if (currentCode.isNotEmpty && v.employeeCode.isNotEmpty) {
+                return v.employeeCode.trim().toUpperCase() == currentCode;
+              }
+              return v.employeeId == currentEmp.id;
+            }).toList();
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildCalendar(leaveRequests.cast<LeaveRequest>(), empVisits),
+                  const SizedBox(height: 20),
+                  _buildSelectedDaySection(selectedVisitsAsync),
+                ],
+              ),
+            );
+          },
         ),
       );
     } else {
@@ -518,8 +586,18 @@ class _SiteVisitAttendancePageState extends ConsumerState<SiteVisitAttendancePag
     }
 
     Future<void> refreshSiteVisitData() async {
-      ref.invalidate(siteVisitRecordsProvider((employeeId: currentEmp.id, visitDate: todayKey)));
-      ref.invalidate(siteVisitRecordsProvider((employeeId: currentEmp.id, visitDate: selectedKey)));
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: currentEmp.id,
+        employeeUuid: currentEmp.employeeUuid,
+        employeeCode: currentEmp.employeeId,
+        visitDate: todayKey,
+      )));
+      ref.invalidate(siteVisitRecordsForEmployeeProvider((
+        employeeId: currentEmp.id,
+        employeeUuid: currentEmp.employeeUuid,
+        employeeCode: currentEmp.employeeId,
+        visitDate: selectedKey,
+      )));
       ref.invalidate(allSiteVisitRecordsProvider(null));
       ref.invalidate(leaveRequestsProvider(currentEmp.id));
       ref.invalidate(allLeaveRequestsProvider);

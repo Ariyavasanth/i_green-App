@@ -645,6 +645,7 @@ class _EmployeeLeavePageState extends ConsumerState<EmployeeLeavePage> {
                           final newReq = LeaveRequest(
                             id: 0,
                             employeeId: currentEmp.id,
+                            employeeUuid: currentEmp.employeeUuid,
                             employeeName: currentEmp.fullName,
                             employeeCustomId: currentEmp.employeeId,
                             leaveType: _selectedLeaveType,

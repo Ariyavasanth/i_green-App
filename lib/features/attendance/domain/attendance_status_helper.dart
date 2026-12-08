@@ -57,17 +57,23 @@ class AttendanceStatusHelper {
       }
     }
 
+    final curEmpUuid = employee.employeeUuid.trim();
     final curEmpCode = employee.employeeId.trim().toUpperCase();
 
     // Check if approved permission exists for this employee on this date
     bool hasApprovedPermission = false;
     if (permissions != null && permissions.isNotEmpty) {
       for (final perm in permissions) {
+        final permUuid = perm.employeeUuid.trim();
         final permEmpCode = perm.employeeCode.trim().toUpperCase();
+        if (curEmpUuid.isNotEmpty && permUuid.isNotEmpty && permUuid != curEmpUuid) {
+          continue;
+        }
         if (curEmpCode.isNotEmpty && permEmpCode.isNotEmpty && permEmpCode != curEmpCode) {
           continue;
         }
-        final isEmpMatch = perm.employeeId == employee.id ||
+        final isEmpMatch = (curEmpUuid.isNotEmpty && permUuid == curEmpUuid) ||
+            perm.employeeId == employee.id ||
             (curEmpCode.isNotEmpty && permEmpCode == curEmpCode) ||
             (perm.employeeName.trim().toLowerCase() == employee.fullName.trim().toLowerCase() && employee.fullName.trim().isNotEmpty);
         final isApproved = perm.status == PermissionStatus.approved;
@@ -81,15 +87,25 @@ class AttendanceStatusHelper {
       }
     }
 
-    // 1. If an explicit AttendanceRecord exists (ensure it does not belong to another employee code)
+    // 1. If an explicit AttendanceRecord exists (prefer employee_uuid, else code/ID)
+    final recEmpUuid = record?.employeeUuid.trim() ?? '';
     final recEmpCode = record?.employeeCode.trim().toUpperCase() ?? '';
     final recNum = int.tryParse(recEmpCode.replaceAll(RegExp(r'\D'), '')) ?? (record?.employeeId ?? 0);
     final curNum = int.tryParse(curEmpCode.replaceAll(RegExp(r'\D'), '')) ?? employee.id;
-    final isCodeOrIdMatch = (recEmpCode == curEmpCode) ||
-        (recNum > 0 && curNum > 0 && recNum == curNum) ||
-        (record != null && record.employeeId > 0 && record.employeeId == employee.id);
+    final isUuidMatch = curEmpUuid.isNotEmpty && recEmpUuid.isNotEmpty
+        ? curEmpUuid == recEmpUuid
+        : null;
+    final isCodeOrIdMatch = isUuidMatch ??
+        ((recEmpCode == curEmpCode) ||
+            (recNum > 0 && curNum > 0 && recNum == curNum) ||
+            (record != null && record.employeeId > 0 && record.employeeId == employee.id));
 
-    final effectiveRecord = (record != null && recEmpCode.isNotEmpty && curEmpCode.isNotEmpty && !isCodeOrIdMatch)
+    final effectiveRecord = (record != null &&
+            ((isUuidMatch == false) ||
+                (isUuidMatch == null &&
+                    recEmpCode.isNotEmpty &&
+                    curEmpCode.isNotEmpty &&
+                    !isCodeOrIdMatch)))
         ? null
         : record;
 
@@ -156,7 +172,17 @@ class AttendanceStatusHelper {
       bool hasActiveOdAssignment = false;
       if (onDutyAssignments != null && onDutyAssignments.isNotEmpty) {
         for (final od in onDutyAssignments) {
-          final isEmpMatch = od.employeeId == employee.id ||
+          final odUuid = od.employeeUuid.trim();
+          final odCode = (od.employeeCode ?? '').trim().toUpperCase();
+          if (curEmpUuid.isNotEmpty && odUuid.isNotEmpty && odUuid != curEmpUuid) {
+            continue;
+          }
+          if (curEmpCode.isNotEmpty && odCode.isNotEmpty && odCode != curEmpCode) {
+            continue;
+          }
+          final isEmpMatch = (curEmpUuid.isNotEmpty && odUuid == curEmpUuid) ||
+              (curEmpCode.isNotEmpty && odCode == curEmpCode) ||
+              od.employeeId == employee.id ||
               (curNum > 0 && od.employeeId > 0 && curNum == od.employeeId) ||
               (od.employeeName.trim().isNotEmpty &&
                   employee.fullName.trim().isNotEmpty &&
@@ -190,14 +216,21 @@ class AttendanceStatusHelper {
       return AttendanceStatusInfo.present;
     }
 
-    // 2. Check Leave Requests (Only Approved leaves resolve to On Leave or LOP, strictly isolated by employeeCode)
+    // 2. Check Leave Requests (Only Approved leaves resolve to On Leave or LOP, isolated by employee_uuid / employeeCode)
     if (leaves != null && leaves.isNotEmpty) {
       for (final leave in leaves) {
+        final leaveUuid = leave.employeeUuid.trim();
         final leaveCode = leave.employeeCustomId.trim().toUpperCase();
+        if (curEmpUuid.isNotEmpty && leaveUuid.isNotEmpty && leaveUuid != curEmpUuid) {
+          continue;
+        }
         if (leaveCode.isNotEmpty && curEmpCode.isNotEmpty && leaveCode != curEmpCode) {
           continue;
         }
-        if (leave.employeeId == employee.id &&
+        final isLeaveEmpMatch = (curEmpUuid.isNotEmpty && leaveUuid == curEmpUuid) ||
+            (curEmpCode.isNotEmpty && leaveCode == curEmpCode) ||
+            leave.employeeId == employee.id;
+        if (isLeaveEmpMatch &&
             leave.status.trim().toLowerCase() == 'approved') {
           final fromDt = _parseDate(leave.fromDate);
           final toDt = _parseDate(leave.toDate) ?? fromDt;
@@ -255,10 +288,20 @@ class AttendanceStatusHelper {
       }
     }
 
-    // 3. Check On Duty Assignments (Isolated by integer employeeId which is now unique per employee)
+    // 3. Check On Duty Assignments (Isolated by employee_uuid / code / integer id)
     if (onDutyAssignments != null && onDutyAssignments.isNotEmpty) {
       for (final od in onDutyAssignments) {
-        final isEmpMatch = od.employeeId == employee.id ||
+        final odUuid = od.employeeUuid.trim();
+        final odCode = (od.employeeCode ?? '').trim().toUpperCase();
+        if (curEmpUuid.isNotEmpty && odUuid.isNotEmpty && odUuid != curEmpUuid) {
+          continue;
+        }
+        if (curEmpCode.isNotEmpty && odCode.isNotEmpty && odCode != curEmpCode) {
+          continue;
+        }
+        final isEmpMatch = (curEmpUuid.isNotEmpty && odUuid == curEmpUuid) ||
+            (curEmpCode.isNotEmpty && odCode == curEmpCode) ||
+            od.employeeId == employee.id ||
             (curNum > 0 && od.employeeId > 0 && curNum == od.employeeId) ||
             (od.employeeName.trim().isNotEmpty &&
                 employee.fullName.trim().isNotEmpty &&

@@ -1055,6 +1055,7 @@ class _RequestLoanDialogState extends ConsumerState<_RequestLoanDialog> {
         id: 0,
         loanId: generatedId,
         employeeId: widget.employee.id,
+        employeeUuid: widget.employee.employeeUuid,
         employeeName: widget.employee.fullName,
         employeeCustomId: widget.employee.employeeId,
         department: widget.employee.department,

@@ -1036,7 +1036,13 @@ class _AssignOnDutyDialogState extends ConsumerState<AssignOnDutyDialog> {
       }
 
       final repo = ref.read(onDutyRepositoryProvider);
-      final existingActiveAssignment = await repo.getActiveAssignmentForEmployee(_selectedEmployee!.id);
+      final existingActiveAssignment = await repo.getActiveAssignmentForEmployee(
+        _selectedEmployee!.id,
+        employeeUuid: _selectedEmployee!.employeeUuid,
+        employeeUid: _selectedEmployee!.employeeUid,
+        employeeCode: _selectedEmployee!.employeeId,
+        organizationId: _selectedEmployee!.organizationId,
+      );
       final bool hasActiveOd = existingActiveAssignment != null;
 
       // RULE 1: If user is near office but NOT checked in at office & has no active OD -> Must check in at office first!
@@ -1250,6 +1256,7 @@ class _AssignOnDutyDialogState extends ConsumerState<AssignOnDutyDialog> {
       final newAssignment = OnDutyAssignment(
         id: 0,
         employeeId: _selectedEmployee!.id,
+        employeeUuid: _selectedEmployee!.employeeUuid,
         employeeUid: _selectedEmployee!.employeeUid.isNotEmpty ? _selectedEmployee!.employeeUid : _selectedEmployee!.employeeId,
         employeeCode: _selectedEmployee!.employeeId,
         organizationId: _selectedEmployee!.organizationId,
@@ -1417,6 +1424,7 @@ class _AssignOnDutyDialogState extends ConsumerState<AssignOnDutyDialog> {
         final assignment = OnDutyAssignment(
           id: 0,
           employeeId: _selectedEmployee!.id,
+          employeeUuid: _selectedEmployee!.employeeUuid,
           employeeUid: _selectedEmployee!.employeeUid.isNotEmpty ? _selectedEmployee!.employeeUid : _selectedEmployee!.employeeId,
           employeeCode: _selectedEmployee!.employeeId,
           organizationId: _selectedEmployee!.organizationId,

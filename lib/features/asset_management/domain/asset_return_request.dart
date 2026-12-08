@@ -6,6 +6,7 @@ class AssetReturnRequest {
     required this.assetTypeName,
     required this.serialNumber,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     required this.employeeCode,
     required this.requestDate,
@@ -21,6 +22,7 @@ class AssetReturnRequest {
   final String assetTypeName;
   final String serialNumber;
   final int employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String employeeCode;
   final String requestDate;
@@ -31,6 +33,7 @@ class AssetReturnRequest {
 
   AssetReturnRequest copyWith({
     int? id,
+    String? employeeUuid,
     String? status,
     String? createdAt,
     String? respondedAt,
@@ -42,6 +45,7 @@ class AssetReturnRequest {
         assetTypeName: assetTypeName,
         serialNumber: serialNumber,
         employeeId: employeeId,
+        employeeUuid: employeeUuid ?? this.employeeUuid,
         employeeName: employeeName,
         employeeCode: employeeCode,
         requestDate: requestDate,
@@ -58,6 +62,7 @@ class AssetReturnRequest {
         'asset_type_name': assetTypeName,
         'serial_number': serialNumber,
         'employee_id': employeeId,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
         'employee_name': employeeName,
         'employee_code': employeeCode,
         'request_date': requestDate,
@@ -76,6 +81,7 @@ class AssetReturnRequest {
       assetTypeName: map['asset_type_name'] as String? ?? '',
       serialNumber: map['serial_number'] as String? ?? '',
       employeeId: asInt(map['employee_id']),
+      employeeUuid: (map['employee_uuid'] ?? '').toString().trim(),
       employeeName: map['employee_name'] as String? ?? '',
       employeeCode: map['employee_code'] as String? ?? '',
       requestDate: map['request_date'] as String? ?? '',

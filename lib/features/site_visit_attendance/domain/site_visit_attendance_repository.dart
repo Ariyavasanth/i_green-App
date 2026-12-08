@@ -4,6 +4,8 @@ import 'site_visit_photo_asset.dart';
 abstract class SiteVisitAttendanceRepository {
   Future<List<SiteVisitRecord>> getVisitsForEmployee({
     required int employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     required String visitDate,
   });
 
@@ -17,6 +19,8 @@ abstract class SiteVisitAttendanceRepository {
 
   Future<void> saveDayCheckout({
     required int employeeId,
+    String employeeUuid = '',
+    String employeeCode = '',
     required String employeeName,
     required String visitDate,
     required String visitTime,

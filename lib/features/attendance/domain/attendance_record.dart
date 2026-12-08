@@ -11,6 +11,7 @@ class AttendanceRecord {
     required this.id,
     required this.employeeId,
     this.employeeCode = '',
+    this.employeeUuid = '',
     required this.employeeName,
     required this.date,
     required this.time,
@@ -36,6 +37,7 @@ class AttendanceRecord {
   final int id;
   final int employeeId;
   final String employeeCode;
+  final String employeeUuid;
   final String employeeName;
   final String date;
   final String time; // Represents Check In time by default for backward compatibility
@@ -495,6 +497,7 @@ class AttendanceRecord {
     int? id,
     int? employeeId,
     String? employeeCode,
+    String? employeeUuid,
     String? employeeName,
     String? date,
     String? time,
@@ -520,6 +523,7 @@ class AttendanceRecord {
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
       employeeCode: employeeCode ?? this.employeeCode,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       date: date ?? this.date,
       time: time ?? this.time,
@@ -547,6 +551,7 @@ class AttendanceRecord {
         if (id != 0) 'id': id,
         'employee_id': employeeId,
         if (employeeCode.isNotEmpty) 'employee_code': employeeCode,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
         'employee_name': employeeName,
         'date': date,
         'time': effectiveCheckInTime,
@@ -577,6 +582,7 @@ class AttendanceRecord {
     final rawScore = (map['similarity_score'] as num?)?.toDouble() ?? 0.0;
     final rawCheckInScore = (map['check_in_similarity_score'] as num?)?.toDouble() ?? rawScore;
     final rawEmpCode = (map['employee_code'] ?? (map['employee_id'] is String ? map['employee_id'] : ''))?.toString().trim() ?? '';
+    final rawEmpUuid = (map['employee_uuid'] ?? '').toString().trim();
     final rawEmpId = map['employee_id'] is int
         ? map['employee_id'] as int
         : (int.tryParse(map['employee_id']?.toString() ?? '') ?? 0);
@@ -596,6 +602,7 @@ class AttendanceRecord {
       id: map['id'] as int? ?? 0,
       employeeId: rawEmpId,
       employeeCode: rawEmpCode,
+      employeeUuid: rawEmpUuid,
       employeeName: map['employee_name'] as String? ?? '',
       date: map['date'] as String? ?? '',
       time: rawTime.isNotEmpty ? rawTime : rawCheckIn,

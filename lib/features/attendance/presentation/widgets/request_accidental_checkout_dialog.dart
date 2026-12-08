@@ -108,6 +108,7 @@ class _RequestAccidentalCheckoutDialogState extends ConsumerState<RequestAcciden
       final req = AttendanceCorrectionRequest(
         id: '',
         employeeId: widget.employee.id,
+        employeeUuid: widget.employee.employeeUuid,
         employeeCode: widget.employee.employeeId,
         employeeName: widget.employee.fullName,
         department: widget.employee.department,

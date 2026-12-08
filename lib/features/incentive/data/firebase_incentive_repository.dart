@@ -96,25 +96,69 @@ class FirebaseIncentiveRepository implements IncentiveRepository {
     return data == null ? null : _request(data, document!.id);
   }
 
+  Future<({String uuid, String code})> _resolveEmployeeIdentity({
+    int? employeeId,
+    String employeeUuid = '',
+    String employeeCode = '',
+  }) async {
+    var uuid = employeeUuid.trim();
+    var code = employeeCode.trim().toUpperCase();
+    if (uuid.isNotEmpty) return (uuid: uuid, code: code);
+    try {
+      QuerySnapshot<Map<String, dynamic>>? snap;
+      if (code.isNotEmpty) {
+        snap = await _firestore
+            .collection('employees')
+            .where('employee_code', isEqualTo: code)
+            .limit(1)
+            .get();
+      } else if (employeeId != null && employeeId != 0) {
+        snap = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: employeeId)
+            .limit(1)
+            .get();
+      }
+      if (snap != null && snap.docs.isNotEmpty) {
+        final d = snap.docs.first.data();
+        uuid = (d['employee_uuid'] ?? '').toString().trim();
+        if (code.isEmpty) {
+          code = (d['employee_code'] ?? d['employee_id'] ?? '').toString().trim().toUpperCase();
+        }
+      }
+    } catch (_) {}
+    return (uuid: uuid, code: code);
+  }
+
   @override
   Future<void> createRequest(IncentiveRequest request) async {
-    final data = Map<String, dynamic>.from(request.toMap());
-    final genId = request.id ?? (DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF);
+    final identity = await _resolveEmployeeIdentity(
+      employeeId: request.employeeId,
+      employeeUuid: request.employeeUuid,
+      employeeCode: request.employeeCode,
+    );
+    final enriched = request.copyWith(
+      employeeUuid: identity.uuid.isNotEmpty ? identity.uuid : request.employeeUuid,
+      employeeCode: identity.code.isNotEmpty ? identity.code : request.employeeCode,
+    );
+    final data = Map<String, dynamic>.from(enriched.toMap());
+    final genId = enriched.id ?? (DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF);
     data['id'] = genId;
     data['updated_at'] = FieldValue.serverTimestamp();
     await _requests.doc().set(data);
 
     try {
       final notifDoc = _firestore.collection('notifications').doc();
-      final amtStr = request.amount.toStringAsFixed(0);
+      final amtStr = enriched.amount.toStringAsFixed(0);
       await notifDoc.set({
         'id': notifDoc.id,
         'title': 'New Incentive Request',
-        'message': '${request.employeeName} submitted an incentive request for ${request.productName} (₹$amtStr).',
+        'message': '${enriched.employeeName} submitted an incentive request for ${enriched.productName} (₹$amtStr).',
         'type': 'incentive_request',
         'required_permission': 'Incentive Management',
-        'sender_id': request.employeeId?.toString(),
-        'sender_name': request.employeeName,
+        'sender_id': enriched.employeeId?.toString(),
+        if (enriched.employeeUuid.isNotEmpty) 'sender_uuid': enriched.employeeUuid,
+        'sender_name': enriched.employeeName,
         'route': '/incentive-management',
         'created_at': DateTime.now().toIso8601String(),
         'server_timestamp': FieldValue.serverTimestamp(),
@@ -187,23 +231,35 @@ class FirebaseIncentiveRepository implements IncentiveRepository {
   @override
   Future<List<IncentiveRequest>> getApprovedRequestsForEmployee({
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? employeeCode,
     DateTime? startDate,
     DateTime? endDateExclusive,
   }) async {
     final all = await getAllRequests();
+    final targetUuid = (employeeUuid ?? '').trim();
     final normEmpName = employeeName?.trim().toLowerCase() ?? '';
     final normEmpCode = employeeCode?.trim().toLowerCase().replaceAll('-', '') ?? '';
 
     return all.where((req) {
       if (req.status.trim().toLowerCase() != 'approved') return false;
 
+      if (targetUuid.isNotEmpty && req.employeeUuid.isNotEmpty) {
+        if (req.employeeUuid != targetUuid) return false;
+      }
+
       final reqName = req.employeeName.trim().toLowerCase();
       final reqCode = reqName.replaceAll('-', '');
 
       bool matchesEmp = false;
-      if (employeeId != null && req.employeeId != null && req.employeeId == employeeId) {
+      if (targetUuid.isNotEmpty && req.employeeUuid == targetUuid) {
+        matchesEmp = true;
+      } else if (normEmpCode.isNotEmpty &&
+          req.employeeCode.isNotEmpty &&
+          req.employeeCode.trim().toLowerCase().replaceAll('-', '') == normEmpCode) {
+        matchesEmp = true;
+      } else if (employeeId != null && req.employeeId != null && req.employeeId == employeeId) {
         matchesEmp = true;
       } else if (normEmpName.isNotEmpty && reqName == normEmpName) {
         matchesEmp = true;
@@ -236,11 +292,31 @@ class FirebaseIncentiveRepository implements IncentiveRepository {
 
   // 3-Table Payout & Deferred Ledger Operations
   @override
-  Future<List<IncentivePayoutLedger>> getPayoutLedgersForEmployee(int employeeId) async {
+  Future<List<IncentivePayoutLedger>> getPayoutLedgersForEmployee(
+    int employeeId, {
+    String? employeeUuid,
+  }) async {
+    final targetUuid = (employeeUuid ?? '').trim();
+    final docsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+    if (targetUuid.isNotEmpty) {
+      final uuidSnap = await _payoutLedgers
+          .where('employee_uuid', isEqualTo: targetUuid)
+          .get();
+      for (final d in uuidSnap.docs) {
+        docsById[d.id] = d;
+      }
+    }
     final snapshot = await _payoutLedgers
         .where('employee_id', isEqualTo: employeeId)
         .get();
-    final result = snapshot.docs
+    for (final d in snapshot.docs) {
+      final docUuid = (d.data()['employee_uuid'] ?? '').toString().trim();
+      if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
+        continue;
+      }
+      docsById.putIfAbsent(d.id, () => d);
+    }
+    final result = docsById.values
         .map((doc) => _ledger(doc.data(), doc.id))
         .toList();
     result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -258,11 +334,15 @@ class FirebaseIncentiveRepository implements IncentiveRepository {
   }
 
   @override
-  Stream<List<IncentivePayoutLedger>> watchPayoutLedgersForEmployee(int employeeId) {
-    return _payoutLedgers
-        .where('employee_id', isEqualTo: employeeId)
-        .snapshots()
-        .map((snapshot) {
+  Stream<List<IncentivePayoutLedger>> watchPayoutLedgersForEmployee(
+    int employeeId, {
+    String? employeeUuid,
+  }) {
+    final targetUuid = (employeeUuid ?? '').trim();
+    final baseQuery = targetUuid.isNotEmpty
+        ? _payoutLedgers.where('employee_uuid', isEqualTo: targetUuid)
+        : _payoutLedgers.where('employee_id', isEqualTo: employeeId);
+    return baseQuery.snapshots().map((snapshot) {
       final result = snapshot.docs
           .map((doc) => _ledger(doc.data(), doc.id))
           .toList();
@@ -273,10 +353,20 @@ class FirebaseIncentiveRepository implements IncentiveRepository {
 
   @override
   Future<void> savePayoutLedger(IncentivePayoutLedger ledger) async {
-    final docId = ledger.id.isNotEmpty
-        ? ledger.id
-        : 'ledger_${ledger.employeeId}_${ledger.earnedCycle.replaceAll(' ', '_')}';
-    final data = Map<String, dynamic>.from(ledger.toMap());
+    final identity = await _resolveEmployeeIdentity(
+      employeeId: ledger.employeeId,
+      employeeUuid: ledger.employeeUuid,
+    );
+    final enriched = identity.uuid.isNotEmpty && ledger.employeeUuid.isEmpty
+        ? ledger.copyWith(employeeUuid: identity.uuid)
+        : ledger;
+    final keyPart = enriched.employeeUuid.isNotEmpty
+        ? enriched.employeeUuid
+        : enriched.employeeId.toString();
+    final docId = enriched.id.isNotEmpty
+        ? enriched.id
+        : 'ledger_${keyPart}_${enriched.earnedCycle.replaceAll(' ', '_')}';
+    final data = Map<String, dynamic>.from(enriched.toMap());
     data['id'] = docId;
     data['updated_at'] = FieldValue.serverTimestamp();
     await _payoutLedgers.doc(docId).set(data, SetOptions(merge: true));

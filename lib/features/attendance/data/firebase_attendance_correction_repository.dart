@@ -63,16 +63,30 @@ class FirebaseAttendanceCorrectionRepository implements AttendanceCorrectionRepo
       if (codeDoc.exists) {
         recordSnap = codeDoc;
       } else {
-        // Query by employee_id and date
-        final querySnap = await _recordsRef
-            .where('employee_id', isEqualTo: request.employeeId)
-            .get();
-        for (final d in querySnap.docs) {
-          final dData = d.data();
-          final dDate = (dData['date'] ?? '').toString();
-          if (dDate.replaceAll('-', '') == normDate || dDate == request.date) {
-            recordSnap = d;
-            break;
+        // Prefer canonical employee_uuid query, then fall back to employee_id
+        if (request.employeeUuid.isNotEmpty) {
+          final uuidSnap = await _recordsRef
+              .where('employee_uuid', isEqualTo: request.employeeUuid)
+              .get();
+          for (final d in uuidSnap.docs) {
+            final dDate = (d.data()['date'] ?? '').toString();
+            if (dDate.replaceAll('-', '') == normDate || dDate == request.date) {
+              recordSnap = d;
+              break;
+            }
+          }
+        }
+        if (recordSnap == null) {
+          final querySnap = await _recordsRef
+              .where('employee_id', isEqualTo: request.employeeId)
+              .get();
+          for (final d in querySnap.docs) {
+            final dData = d.data();
+            final dDate = (dData['date'] ?? '').toString();
+            if (dDate.replaceAll('-', '') == normDate || dDate == request.date) {
+              recordSnap = d;
+              break;
+            }
           }
         }
       }
@@ -182,6 +196,10 @@ class FirebaseAttendanceCorrectionRepository implements AttendanceCorrectionRepo
       // Write audit log to attendance_attempts
       await _attemptsRef.add({
         'employee_id': request.employeeId,
+        'employee_uuid': request.employeeUuid.isNotEmpty
+            ? request.employeeUuid
+            : currentRecord.employeeUuid,
+        'employee_code': empCode,
         'employee_name': request.employeeName,
         'date': request.date,
         'action': 'ADMIN_CHECKOUT_REOPEN',

@@ -94,6 +94,7 @@ class PayrollCalculationService {
     List<IncentivePayoutLedger>? ledgers,
     double? overrideEarnedIncentive,
   }) {
+    final empUuid = employee.employeeUuid.trim();
     final normEmpName = employee.fullName.trim().toLowerCase();
     final normFirstName = employee.firstName.trim().toLowerCase();
     final normEmpCode = employee.employeeId.trim().toLowerCase().replaceAll('-', '').replaceAll(' ', '');
@@ -101,9 +102,18 @@ class PayrollCalculationService {
     final approved = requests.where((req) {
       if (req.status.trim().toLowerCase() != 'approved') return false;
 
+      if (empUuid.isNotEmpty && req.employeeUuid.isNotEmpty) {
+        return req.employeeUuid == empUuid;
+      }
+
       final reqName = req.employeeName.trim().toLowerCase();
       final reqCode = reqName.replaceAll('-', '').replaceAll(' ', '');
 
+      if (normEmpCode.isNotEmpty &&
+          req.employeeCode.isNotEmpty &&
+          req.employeeCode.trim().toLowerCase().replaceAll('-', '') == normEmpCode) {
+        return true;
+      }
       if (req.employeeId != null && req.employeeId == employee.id) return true;
       if (normEmpName.isNotEmpty && (reqName == normEmpName || reqName.contains(normEmpName) || normEmpName.contains(reqName))) return true;
       if (normFirstName.isNotEmpty && reqName.contains(normFirstName)) return true;
@@ -167,8 +177,13 @@ class PayrollCalculationService {
     double releasedDeferredIncentive = 0.0;
     final List<IncentivePayoutLedger> eligibleLedgers = [];
 
-    // Filter ledgers for this employee
-    final empLedgers = (ledgers ?? []).where((l) => l.employeeId == employee.id).toList();
+    // Filter ledgers for this employee (prefer employee_uuid, guard cross-UUID collisions)
+    final empLedgers = (ledgers ?? []).where((l) {
+      if (empUuid.isNotEmpty && l.employeeUuid.isNotEmpty) {
+        return l.employeeUuid == empUuid;
+      }
+      return l.employeeId == employee.id;
+    }).toList();
 
     double pastPendingBalance = 0.0;
     for (final l in empLedgers) {
@@ -531,6 +546,8 @@ class PayrollCalculationService {
     var record = PayrollRecord(
       id: 0,
       employeeId: employee.id,
+      employeeUuid: employee.employeeUuid,
+      employeeCode: employee.employeeId,
       employeeName: employee.fullName,
       month: month,
       presentDays: attendanceResult.presentCount,

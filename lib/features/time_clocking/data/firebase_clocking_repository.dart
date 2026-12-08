@@ -33,20 +33,61 @@ class FirebaseClockingRepository implements ClockingRepository {
     return false;
   }
 
+  Future<String> _resolveEmployeeUuid(String empKey) async {
+    final clean = empKey.trim();
+    if (clean.isEmpty || _firestore == null) return '';
+    try {
+      final byCode = await _firestore
+          .collection('employees')
+          .where('employee_code', isEqualTo: clean.toUpperCase())
+          .limit(1)
+          .get();
+      if (byCode.docs.isNotEmpty) {
+        return (byCode.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+      }
+      final numId = int.tryParse(clean);
+      if (numId != null && numId > 0) {
+        final byId = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: numId)
+            .limit(1)
+            .get();
+        if (byId.docs.isNotEmpty) {
+          return (byId.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  bool _matchesEmployeeDoc(
+    Map<String, dynamic> data,
+    String? targetEmpId, {
+    String? targetUuid,
+  }) {
+    final cleanUuid = (targetUuid ?? '').trim();
+    final docUuid = (data['employee_uuid'] ?? '').toString().trim();
+    if (cleanUuid.isNotEmpty && docUuid.isNotEmpty) {
+      return docUuid == cleanUuid;
+    }
+    return _matchesEmployee(data['employee_id'], targetEmpId);
+  }
+
   @override
   Future<List<ClockEntry>> getClockEntries({
     String? employeeId,
+    String? employeeUuid,
     DateTime? date,
   }) async {
     final List<ClockEntry> result = [];
+    final targetUuid = (employeeUuid ?? '').trim();
     try {
       if (_clockingRef != null) {
         final snapshot = await _clockingRef!.get().timeout(const Duration(seconds: 5));
         for (final doc in snapshot.docs) {
           try {
             final data = doc.data();
-            final docEmpId = data['employee_id'];
-            if (_matchesEmployee(docEmpId, employeeId)) {
+            if (_matchesEmployeeDoc(data, employeeId, targetUuid: targetUuid)) {
               final map = Map<String, dynamic>.from(data);
               if (!map.containsKey('id') || map['id'] == null || map['id'].toString().isEmpty) {
                 map['id'] = doc.id;
@@ -60,6 +101,7 @@ class FirebaseClockingRepository implements ClockingRepository {
 
     final fallbackFiltered = _filterFallback(
       employeeId: employeeId,
+      employeeUuid: targetUuid,
       date: date,
     );
 
@@ -82,10 +124,14 @@ class FirebaseClockingRepository implements ClockingRepository {
 
   List<ClockEntry> _filterFallback({
     String? employeeId,
+    String? employeeUuid,
     DateTime? date,
   }) {
+    final cleanUuid = (employeeUuid ?? '').trim();
     return _fallbackEntries.where((e) {
-      if (employeeId != null && employeeId.isNotEmpty && !_matchesEmployee(e.employeeId, employeeId)) {
+      if (cleanUuid.isNotEmpty && e.employeeUuid.isNotEmpty) {
+        if (e.employeeUuid != cleanUuid) return false;
+      } else if (employeeId != null && employeeId.isNotEmpty && !_matchesEmployee(e.employeeId, employeeId)) {
         return false;
       }
       if (date != null) {
@@ -99,15 +145,15 @@ class FirebaseClockingRepository implements ClockingRepository {
   }
 
   @override
-  Future<ClockEntry?> getActiveEntry(String employeeId) async {
+  Future<ClockEntry?> getActiveEntry(String employeeId, {String? employeeUuid}) async {
+    final targetUuid = (employeeUuid ?? '').trim();
     try {
       if (_clockingRef != null) {
         final snapshot = await _clockingRef!.get().timeout(const Duration(seconds: 5));
         for (final doc in snapshot.docs) {
           try {
             final data = doc.data();
-            final docEmpId = data['employee_id'];
-            if (_matchesEmployee(docEmpId, employeeId)) {
+            if (_matchesEmployeeDoc(data, employeeId, targetUuid: targetUuid)) {
               final map = Map<String, dynamic>.from(data);
               if (!map.containsKey('id') || map['id'] == null || map['id'].toString().isEmpty) {
                 map['id'] = doc.id;
@@ -122,7 +168,12 @@ class FirebaseClockingRepository implements ClockingRepository {
       }
     } catch (_) {}
 
-    final activeFallback = _fallbackEntries.where((e) => _matchesEmployee(e.employeeId, employeeId) && e.isActive).toList();
+    final activeFallback = _fallbackEntries.where((e) {
+      if (targetUuid.isNotEmpty && e.employeeUuid.isNotEmpty) {
+        return e.employeeUuid == targetUuid && e.isActive;
+      }
+      return _matchesEmployee(e.employeeId, employeeId) && e.isActive;
+    }).toList();
     if (activeFallback.isNotEmpty) {
       return activeFallback.last;
     }
@@ -154,18 +205,33 @@ class FirebaseClockingRepository implements ClockingRepository {
 
   @override
   Future<void> startClockEntry(ClockEntry entry) async {
-    await clockOutActiveEntry(entry.employeeId, time: entry.startTime);
+    final resolvedUuid = entry.employeeUuid.isNotEmpty
+        ? entry.employeeUuid
+        : await _resolveEmployeeUuid(entry.employeeId);
+    final enriched = resolvedUuid.isNotEmpty && entry.employeeUuid.isEmpty
+        ? entry.copyWith(employeeUuid: resolvedUuid)
+        : entry;
+    await clockOutActiveEntry(
+      enriched.employeeId,
+      employeeUuid: enriched.employeeUuid,
+      time: enriched.startTime,
+    );
     try {
       if (_clockingRef != null) {
-        await _clockingRef!.doc(entry.id).set(entry.toMap()).timeout(const Duration(seconds: 5));
+        await _clockingRef!.doc(enriched.id).set(enriched.toMap()).timeout(const Duration(seconds: 5));
       }
     } catch (_) {}
-    _fallbackEntries.removeWhere((e) => e.id == entry.id);
-    _fallbackEntries.add(entry);
+    _fallbackEntries.removeWhere((e) => e.id == enriched.id);
+    _fallbackEntries.add(enriched);
   }
 
   @override
-  Future<void> clockOutActiveEntry(String employeeId, {DateTime? time}) async {
+  Future<void> clockOutActiveEntry(
+    String employeeId, {
+    String? employeeUuid,
+    DateTime? time,
+  }) async {
+    final targetUuid = (employeeUuid ?? '').trim();
     final clockOutDateTime = time ?? DateTime.now();
     final clockOutTime = clockOutDateTime.toIso8601String();
     try {
@@ -173,10 +239,9 @@ class FirebaseClockingRepository implements ClockingRepository {
         final snapshot = await _clockingRef!.get().timeout(const Duration(seconds: 5));
         for (final doc in snapshot.docs) {
           final data = doc.data();
-          final docEmpId = data['employee_id'];
           final endTimeVal = data['end_time'];
           final isNullOrEmpty = endTimeVal == null || endTimeVal.toString().trim().isEmpty;
-          if (_matchesEmployee(docEmpId, employeeId) && isNullOrEmpty) {
+          if (_matchesEmployeeDoc(data, employeeId, targetUuid: targetUuid) && isNullOrEmpty) {
             await doc.reference.update({'end_time': clockOutTime});
           }
         }
@@ -185,7 +250,10 @@ class FirebaseClockingRepository implements ClockingRepository {
 
     for (int i = 0; i < _fallbackEntries.length; i++) {
       final e = _fallbackEntries[i];
-      if (_matchesEmployee(e.employeeId, employeeId) && e.isActive) {
+      final empMatches = (targetUuid.isNotEmpty && e.employeeUuid.isNotEmpty)
+          ? e.employeeUuid == targetUuid
+          : _matchesEmployee(e.employeeId, employeeId);
+      if (empMatches && e.isActive) {
         _fallbackEntries[i] = e.copyWith(endTime: clockOutDateTime);
       }
     }
@@ -208,8 +276,16 @@ class FirebaseClockingRepository implements ClockingRepository {
   }
 
   @override
-  Future<double> getTotalWorkHours(String employeeId, DateTime date) async {
-    final entries = await getClockEntries(employeeId: employeeId, date: date);
+  Future<double> getTotalWorkHours(
+    String employeeId,
+    DateTime date, {
+    String? employeeUuid,
+  }) async {
+    final entries = await getClockEntries(
+      employeeId: employeeId,
+      employeeUuid: employeeUuid,
+      date: date,
+    );
     double workHours = 0.0;
     for (final e in entries) {
       if (!e.isBreak) {
@@ -220,8 +296,16 @@ class FirebaseClockingRepository implements ClockingRepository {
   }
 
   @override
-  Future<double> getTotalBreakHours(String employeeId, DateTime date) async {
-    final entries = await getClockEntries(employeeId: employeeId, date: date);
+  Future<double> getTotalBreakHours(
+    String employeeId,
+    DateTime date, {
+    String? employeeUuid,
+  }) async {
+    final entries = await getClockEntries(
+      employeeId: employeeId,
+      employeeUuid: employeeUuid,
+      date: date,
+    );
     double breakHours = 0.0;
     for (final e in entries) {
       if (e.isBreak) {

@@ -20,6 +20,7 @@ abstract class IncentiveRepository {
   Future<void> updateIncentiveSettings(IncentiveSettings settings);
   Future<List<IncentiveRequest>> getApprovedRequestsForEmployee({
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? employeeCode,
     DateTime? startDate,
@@ -27,9 +28,15 @@ abstract class IncentiveRepository {
   });
 
   // 3-Table Payout & Deferred Ledger Operations
-  Future<List<IncentivePayoutLedger>> getPayoutLedgersForEmployee(int employeeId);
+  Future<List<IncentivePayoutLedger>> getPayoutLedgersForEmployee(
+    int employeeId, {
+    String? employeeUuid,
+  });
   Future<List<IncentivePayoutLedger>> getAllPayoutLedgers();
-  Stream<List<IncentivePayoutLedger>> watchPayoutLedgersForEmployee(int employeeId);
+  Stream<List<IncentivePayoutLedger>> watchPayoutLedgersForEmployee(
+    int employeeId, {
+    String? employeeUuid,
+  });
   Future<void> savePayoutLedger(IncentivePayoutLedger ledger);
   Future<void> markPayoutLedgersReleased({
     required List<String> ledgerIds,

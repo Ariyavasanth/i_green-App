@@ -202,6 +202,7 @@ class _AttendanceManagementPageState extends ConsumerState<AttendanceManagementP
           final updatedRecord = AttendanceRecord(
             id: record?.id ?? 0,
             employeeId: emp.id,
+            employeeUuid: emp.employeeUuid,
             employeeCode: emp.employeeId,
             employeeName: emp.fullName,
             date: dateStr,

@@ -41,6 +41,7 @@ class ProjectIncentiveRecord {
   final String clientName;
   final List<String> assignedEmployeeNames;
   final List<String> assignedEmployeeIds;
+  final List<String> assignedEmployeeUuids;
   final String division;
   final double contractValue;
 
@@ -92,6 +93,7 @@ class ProjectIncentiveRecord {
     required this.clientName,
     this.assignedEmployeeNames = const [],
     this.assignedEmployeeIds = const [],
+    this.assignedEmployeeUuids = const [],
     this.division = '',
     this.contractValue = 0.0,
     // Daily progress
@@ -140,6 +142,7 @@ class ProjectIncentiveRecord {
         'client_name': clientName,
         'assigned_employee_names': assignedEmployeeNames,
         'assigned_employee_ids': assignedEmployeeIds,
+        if (assignedEmployeeUuids.isNotEmpty) 'assigned_employee_uuids': assignedEmployeeUuids,
         'division': division,
         'contract_value': contractValue,
         'total_quantity_target': totalQuantityTarget,
@@ -185,6 +188,10 @@ class ProjectIncentiveRecord {
                 .toList() ??
             const [],
         assignedEmployeeIds: (json['assigned_employee_ids'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        assignedEmployeeUuids: (json['assigned_employee_uuids'] as List?)
                 ?.map((e) => e.toString())
                 .toList() ??
             const [],
@@ -253,6 +260,7 @@ class ProjectIncentiveRecord {
     String? clientName,
     List<String>? assignedEmployeeNames,
     List<String>? assignedEmployeeIds,
+    List<String>? assignedEmployeeUuids,
     String? division,
     double? contractValue,
     double? totalQuantityTarget,
@@ -292,6 +300,7 @@ class ProjectIncentiveRecord {
       clientName: clientName ?? this.clientName,
       assignedEmployeeNames: assignedEmployeeNames ?? this.assignedEmployeeNames,
       assignedEmployeeIds: assignedEmployeeIds ?? this.assignedEmployeeIds,
+      assignedEmployeeUuids: assignedEmployeeUuids ?? this.assignedEmployeeUuids,
       division: division ?? this.division,
       contractValue: contractValue ?? this.contractValue,
       totalQuantityTarget: totalQuantityTarget ?? this.totalQuantityTarget,

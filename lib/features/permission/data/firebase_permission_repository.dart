@@ -9,7 +9,10 @@ import '../../attendance/data/firebase_attendance_repository.dart';
 
 /// Full Firebase implementation for PermissionRepository.
 class FirebasePermissionRepository implements PermissionRepository {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  FirebasePermissionRepository({FirebaseFirestore? firestore})
+      : _firestore = firestore ?? FirebaseFirestore.instance;
+
+  final FirebaseFirestore _firestore;
 
   CollectionReference<Map<String, dynamic>> get _requestsRef =>
       _firestore.collection('permission_requests');
@@ -35,10 +38,52 @@ class FirebasePermissionRepository implements PermissionRepository {
     } catch (_) {}
   }
 
+  Future<String> _resolveEmployeeUuid({
+    required int employeeId,
+    String employeeUuid = '',
+    String employeeCode = '',
+  }) async {
+    final existing = employeeUuid.trim();
+    if (existing.isNotEmpty) return existing;
+    try {
+      final code = employeeCode.trim().toUpperCase();
+      if (code.isNotEmpty) {
+        final s = await _firestore
+            .collection('employees')
+            .where('employee_code', isEqualTo: code)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+      if (employeeId != 0) {
+        final s = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: employeeId)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
   @override
-  Future<PermissionBalance> getPermissionBalance(int employeeId, DateTime date) async {
+  Future<PermissionBalance> getPermissionBalance(
+    int employeeId,
+    DateTime date, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
     final policy = await getPermissionPolicy();
-    final all = await getEmployeeRequests(employeeId);
+    final all = await getEmployeeRequests(
+      employeeId,
+      employeeUuid: employeeUuid,
+      employeeCode: employeeCode,
+    );
     
     final targetMonthYear = '${date.year}-${date.month.toString().padLeft(2, '0')}';
     final targetDateStr = date.toIso8601String().split('T').first;
@@ -79,8 +124,14 @@ class FirebasePermissionRepository implements PermissionRepository {
   }
 
   @override
-  Future<List<PermissionRequest>> getEmployeeRequests(int employeeId) async {
+  Future<List<PermissionRequest>> getEmployeeRequests(
+    int employeeId, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
     try {
+      final targetUuid = (employeeUuid ?? '').trim();
+      final targetCode = (employeeCode ?? '').trim().toUpperCase();
       final snapshot = await _requestsRef.get();
       final list = <PermissionRequest>[];
       for (final doc in snapshot.docs) {
@@ -94,6 +145,18 @@ class FirebasePermissionRepository implements PermissionRepository {
         final docEmpIdNum = docEmpIdRaw is int
             ? docEmpIdRaw
             : (int.tryParse(docEmpIdRaw?.toString() ?? '') ?? 0);
+
+        if (targetUuid.isNotEmpty && req.employeeUuid.isNotEmpty) {
+          if (req.employeeUuid == targetUuid) {
+            list.add(req);
+          }
+          continue;
+        }
+        if (targetCode.isNotEmpty && req.employeeCode.isNotEmpty) {
+          if (req.employeeCode.trim().toUpperCase() != targetCode) {
+            continue;
+          }
+        }
 
         final isMatch = employeeId == 0 ||
             req.employeeId == employeeId ||
@@ -128,9 +191,18 @@ class FirebasePermissionRepository implements PermissionRepository {
 
   @override
   Future<void> submitRequest(PermissionRequest request) async {
+    final resolvedUuid = await _resolveEmployeeUuid(
+      employeeId: request.employeeId,
+      employeeUuid: request.employeeUuid,
+      employeeCode: request.employeeCode,
+    );
     // Check consecutive day restriction
     final reqDateOnly = DateTime(request.date.year, request.date.month, request.date.day);
-    final all = await getEmployeeRequests(request.employeeId);
+    final all = await getEmployeeRequests(
+      request.employeeId,
+      employeeUuid: resolvedUuid,
+      employeeCode: request.employeeCode,
+    );
     for (final existing in all) {
       if (existing.id == request.id) continue;
       if (existing.status == PermissionStatus.rejected || existing.status == PermissionStatus.cancelled) continue;
@@ -143,7 +215,10 @@ class FirebasePermissionRepository implements PermissionRepository {
     }
 
     final newId = request.id ?? DateTime.now().millisecondsSinceEpoch;
-    final reqWithId = request.copyWith(id: newId);
+    final reqWithId = request.copyWith(
+      id: newId,
+      employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : request.employeeUuid,
+    );
     try {
       await _requestsRef.doc(newId.toString()).set(reqWithId.toMap(), SetOptions(merge: true));
     } catch (e) {
@@ -153,8 +228,17 @@ class FirebasePermissionRepository implements PermissionRepository {
 
   @override
   Future<void> submitEmergencyRequest(PermissionRequest request) async {
+    final resolvedUuid = await _resolveEmployeeUuid(
+      employeeId: request.employeeId,
+      employeeUuid: request.employeeUuid,
+      employeeCode: request.employeeCode,
+    );
     final newId = request.id ?? DateTime.now().millisecondsSinceEpoch;
-    final reqWithId = request.copyWith(id: newId, isEmergency: true);
+    final reqWithId = request.copyWith(
+      id: newId,
+      employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : request.employeeUuid,
+      isEmergency: true,
+    );
     try {
       await _requestsRef.doc(newId.toString()).set(reqWithId.toMap(), SetOptions(merge: true));
     } catch (_) {}
@@ -174,6 +258,8 @@ class FirebasePermissionRepository implements PermissionRepository {
   @override
   Future<List<PermissionRequest>> getAllRequests({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? department,
     PermissionStatus? status,
     DateTime? startDate,
@@ -190,7 +276,24 @@ class FirebasePermissionRepository implements PermissionRepository {
         return PermissionRequest.fromMap(data);
       }).toList();
 
-      if (employeeId != null) {
+      final targetUuid = (employeeUuid ?? '').trim();
+      final targetCode = (employeeCode ?? '').trim().toUpperCase();
+      if (targetUuid.isNotEmpty) {
+        list = list.where((r) {
+          if (r.employeeUuid.isNotEmpty) return r.employeeUuid == targetUuid;
+          if (targetCode.isNotEmpty && r.employeeCode.isNotEmpty) {
+            return r.employeeCode.trim().toUpperCase() == targetCode;
+          }
+          return employeeId == null || r.employeeId == employeeId;
+        }).toList();
+      } else if (targetCode.isNotEmpty) {
+        list = list.where((r) {
+          if (r.employeeCode.isNotEmpty) {
+            return r.employeeCode.trim().toUpperCase() == targetCode;
+          }
+          return employeeId == null || r.employeeId == employeeId;
+        }).toList();
+      } else if (employeeId != null) {
         list = list.where((r) => r.employeeId == employeeId).toList();
       }
       if (department != null && department.isNotEmpty && department != 'All Departments') {

@@ -32,6 +32,7 @@ class _MyExitPageState extends ConsumerState<MyExitPage> {
 
           final newRequest = ExitRequest(
             employeeId: emp.employeeId,
+            employeeUuid: emp.employeeUuid,
             employeeName: '${emp.firstName} ${emp.lastName}',
             department: emp.department,
             designation: emp.designation,

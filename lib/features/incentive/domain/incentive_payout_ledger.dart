@@ -1,6 +1,7 @@
 class IncentivePayoutLedger {
   final String id;
   final int employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String earnedCycle;
   final double totalEarnedAmount;
@@ -16,6 +17,7 @@ class IncentivePayoutLedger {
   const IncentivePayoutLedger({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     required this.earnedCycle,
     required this.totalEarnedAmount,
@@ -36,6 +38,7 @@ class IncentivePayoutLedger {
     return {
       'id': id,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'employee_name': employeeName,
       'earned_cycle': earnedCycle,
       'total_earned_amount': totalEarnedAmount,
@@ -54,6 +57,7 @@ class IncentivePayoutLedger {
     return IncentivePayoutLedger(
       id: (map['id'] as String?) ?? docId ?? '',
       employeeId: (map['employee_id'] as num?)?.toInt() ?? 0,
+      employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
       employeeName: map['employee_name'] as String? ?? '',
       earnedCycle: map['earned_cycle'] as String? ?? '',
       totalEarnedAmount: (map['total_earned_amount'] as num?)?.toDouble() ?? 0.0,
@@ -71,6 +75,7 @@ class IncentivePayoutLedger {
   IncentivePayoutLedger copyWith({
     String? id,
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? earnedCycle,
     double? totalEarnedAmount,
@@ -86,6 +91,7 @@ class IncentivePayoutLedger {
     return IncentivePayoutLedger(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       earnedCycle: earnedCycle ?? this.earnedCycle,
       totalEarnedAmount: totalEarnedAmount ?? this.totalEarnedAmount,

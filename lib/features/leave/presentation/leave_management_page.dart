@@ -806,6 +806,7 @@ class _LeaveManagementPageState extends ConsumerState<LeaveManagementPage> {
                         final newRequest = LeaveRequest(
                           id: 0,
                           employeeId: selectedEmployee!.id,
+                          employeeUuid: selectedEmployee!.employeeUuid,
                           employeeName: selectedEmployee!.fullName,
                           employeeCustomId: selectedEmployee!.employeeId,
                           leaveType: selectedLeaveType!.name,

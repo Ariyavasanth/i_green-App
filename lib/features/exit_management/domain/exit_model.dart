@@ -3,6 +3,7 @@ import 'dart:convert';
 class ExitRequest {
   final int? id;
   final String employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String department;
   final String designation;
@@ -24,6 +25,7 @@ class ExitRequest {
   const ExitRequest({
     this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     required this.department,
     required this.designation,
@@ -47,6 +49,7 @@ class ExitRequest {
     return {
       if (id != null) 'id': id,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'employee_name': employeeName,
       'department': department,
       'designation': designation,
@@ -71,6 +74,7 @@ class ExitRequest {
     return ExitRequest(
       id: map['id'] as int?,
       employeeId: map['employee_id'] as String? ?? '',
+      employeeUuid: (map['employee_uuid'] ?? '').toString().trim(),
       employeeName: map['employee_name'] as String? ?? '',
       department: map['department'] as String? ?? '',
       designation: map['designation'] as String? ?? '',
@@ -94,6 +98,7 @@ class ExitRequest {
   ExitRequest copyWith({
     int? id,
     String? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? department,
     String? designation,
@@ -115,6 +120,7 @@ class ExitRequest {
     return ExitRequest(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       department: department ?? this.department,
       designation: designation ?? this.designation,

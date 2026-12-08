@@ -547,9 +547,11 @@ class _MyAssetPageState extends ConsumerState<MyAssetPage> {
                                 assetTypeName: asset.assetTypeName,
                                 serialNumber: asset.serialNumber,
                                 fromEmployeeId: asset.employeeId,
+                                fromEmployeeUuid: asset.employeeUuid,
                                 fromEmployeeName: asset.employeeName,
                                 fromEmployeeCode: asset.employeeCode,
                                 toEmployeeId: target.id,
+                                toEmployeeUuid: target.employeeUuid,
                                 toEmployeeName: target.fullName,
                                 toEmployeeCode: target.employeeId,
                                 transferDate: transferDateController.text.trim(),
@@ -694,6 +696,9 @@ class _MyAssetPageState extends ConsumerState<MyAssetPage> {
                           try {
                             final currentEmp = ref.read(myAssetSelectedEmployeeProvider) ?? ref.read(currentEmployeeProvider);
                             final empId = currentEmp?.id ?? asset.employeeId;
+                            final empUuid = (currentEmp != null && currentEmp.employeeUuid.trim().isNotEmpty)
+                                ? currentEmp.employeeUuid.trim()
+                                : asset.employeeUuid;
                             final empName = (currentEmp != null && currentEmp.fullName.trim().isNotEmpty) ? currentEmp.fullName : asset.employeeName;
                             final empCode = (currentEmp != null && currentEmp.employeeId.trim().isNotEmpty) ? currentEmp.employeeId : asset.employeeCode;
 
@@ -704,6 +709,7 @@ class _MyAssetPageState extends ConsumerState<MyAssetPage> {
                               assetTypeName: asset.assetTypeName,
                               serialNumber: asset.serialNumber,
                               employeeId: empId,
+                              employeeUuid: empUuid,
                               employeeName: empName,
                               employeeCode: empCode,
                               requestDate: DateFormat('yyyy-MM-dd').format(DateTime.now()),

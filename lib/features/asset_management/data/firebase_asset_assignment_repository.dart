@@ -36,6 +36,39 @@ class FirebaseAssetAssignmentRepository implements AssetAssignmentRepository {
     }
   }
 
+  Future<String> _resolveEmployeeUuid({
+    int employeeId = 0,
+    String employeeUuid = '',
+    String employeeCode = '',
+  }) async {
+    final existing = employeeUuid.trim();
+    if (existing.isNotEmpty) return existing;
+    try {
+      final code = employeeCode.trim().toUpperCase();
+      if (code.isNotEmpty) {
+        final s = await _firestore
+            .collection('employees')
+            .where('employee_code', isEqualTo: code)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+      if (employeeId != 0) {
+        final s = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: employeeId)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
   @override
   Future<AssetAssignment> addAssignment(AssetAssignment assignment) async {
     try {
@@ -44,9 +77,15 @@ class FirebaseAssetAssignmentRepository implements AssetAssignmentRepository {
       final assignedId = assignment.id != 0
           ? assignment.id
           : (DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF);
+      final resolvedUuid = await _resolveEmployeeUuid(
+        employeeId: assignment.employeeId,
+        employeeUuid: assignment.employeeUuid,
+        employeeCode: assignment.employeeCode,
+      );
 
       final newAssignment = assignment.copyWith(
         id: assignedId,
+        employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : assignment.employeeUuid,
         createdAt: assignment.createdAt ?? nowStr,
       );
 
@@ -73,9 +112,15 @@ class FirebaseAssetAssignmentRepository implements AssetAssignmentRepository {
         final assignedId = assignment.id != 0
             ? assignment.id
             : ((DateTime.now().millisecondsSinceEpoch + i) & 0x7FFFFFFF);
+        final resolvedUuid = await _resolveEmployeeUuid(
+          employeeId: assignment.employeeId,
+          employeeUuid: assignment.employeeUuid,
+          employeeCode: assignment.employeeCode,
+        );
 
         final newAssignment = assignment.copyWith(
           id: assignedId,
+          employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : assignment.employeeUuid,
           createdAt: assignment.createdAt ?? nowStr,
         );
 
@@ -138,8 +183,20 @@ class FirebaseAssetAssignmentRepository implements AssetAssignmentRepository {
     AssetTransferRequest request,
   ) async {
     final doc = _transferRef.doc();
+    final fromUuid = await _resolveEmployeeUuid(
+      employeeId: request.fromEmployeeId,
+      employeeUuid: request.fromEmployeeUuid,
+      employeeCode: request.fromEmployeeCode,
+    );
+    final toUuid = await _resolveEmployeeUuid(
+      employeeId: request.toEmployeeId,
+      employeeUuid: request.toEmployeeUuid,
+      employeeCode: request.toEmployeeCode,
+    );
     final created = request.copyWith(
       id: request.id == 0 ? doc.id.hashCode & 0x7fffffff : request.id,
+      fromEmployeeUuid: fromUuid.isNotEmpty ? fromUuid : request.fromEmployeeUuid,
+      toEmployeeUuid: toUuid.isNotEmpty ? toUuid : request.toEmployeeUuid,
       createdAt: DateTime.now().toIso8601String(),
     );
     await doc.set(created.toMap());
@@ -204,6 +261,7 @@ class FirebaseAssetAssignmentRepository implements AssetAssignmentRepository {
       if (approve) {
         transaction.update(assignmentQuery.docs.first.reference, {
           'employee_id': request.toEmployeeId,
+          if (request.toEmployeeUuid.isNotEmpty) 'employee_uuid': request.toEmployeeUuid,
           'employee_name': request.toEmployeeName,
           'employee_code': request.toEmployeeCode,
           'assigned_date': request.transferDate,
@@ -245,8 +303,14 @@ class FirebaseAssetAssignmentRepository implements AssetAssignmentRepository {
     AssetReturnRequest request,
   ) async {
     final doc = _returnRef.doc();
+    final resolvedUuid = await _resolveEmployeeUuid(
+      employeeId: request.employeeId,
+      employeeUuid: request.employeeUuid,
+      employeeCode: request.employeeCode,
+    );
     final created = request.copyWith(
       id: request.id == 0 ? doc.id.hashCode & 0x7fffffff : request.id,
+      employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : request.employeeUuid,
       createdAt: DateTime.now().toIso8601String(),
     );
     await doc.set(created.toMap());

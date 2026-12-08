@@ -253,6 +253,10 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
       projectOrOfficeCode: _codeController.text.trim().toUpperCase(),
       assignedBy: assignedBy,
       assignedTo: empIdStr,
+      assignedToUuid: isSelf ? (currentEmp?.employeeUuid ?? '') : (widget.existingTask?.assignedToUuid ?? ''),
+      assignedByUuid: widget.existingTask?.assignedByUuid.isNotEmpty == true
+          ? widget.existingTask!.assignedByUuid
+          : (currentEmp?.employeeUuid ?? ''),
       createdAt: _createdAt,
       startTime: _startTime,
       endTime: _endTime,

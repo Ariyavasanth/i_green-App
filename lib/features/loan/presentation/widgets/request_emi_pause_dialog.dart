@@ -76,6 +76,7 @@ class _RequestEmiPauseDialogState extends ConsumerState<RequestEmiPauseDialog> {
         requestId: 'REQ_${DateTime.now().millisecondsSinceEpoch}',
         loanId: widget.loan.loanId,
         employeeId: widget.loan.employeeId,
+        employeeUuid: widget.loan.employeeUuid,
         employeeName: widget.loan.employeeName,
         month: _selectedMonth,
         reason: _reasonController.text.trim(),

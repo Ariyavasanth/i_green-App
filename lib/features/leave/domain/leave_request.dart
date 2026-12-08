@@ -4,6 +4,7 @@ class LeaveRequest {
   const LeaveRequest({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     required this.employeeCustomId,
     required this.leaveType,
@@ -35,6 +36,7 @@ class LeaveRequest {
 
   final int id;
   final int employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String employeeCustomId;
   final String leaveType;
@@ -67,6 +69,7 @@ class LeaveRequest {
     return {
       if (id != 0) 'id': id,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'employee_name': employeeName,
       'employee_custom_id': employeeCustomId,
       'leave_type': leaveType,
@@ -149,6 +152,7 @@ class LeaveRequest {
     return LeaveRequest(
       id: parseInt(map['id']),
       employeeId: parseInt(map['employee_id']),
+      employeeUuid: parseString(map['employee_uuid']).trim(),
       employeeName: parseString(map['employee_name']),
       employeeCustomId: parseString(map['employee_custom_id']),
       leaveType: parseString(map['leave_type']),
@@ -182,6 +186,7 @@ class LeaveRequest {
   LeaveRequest copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? employeeCustomId,
     String? leaveType,
@@ -213,6 +218,7 @@ class LeaveRequest {
     return LeaveRequest(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       employeeCustomId: employeeCustomId ?? this.employeeCustomId,
       leaveType: leaveType ?? this.leaveType,

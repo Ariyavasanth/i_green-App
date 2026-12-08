@@ -2,6 +2,8 @@ class SiteVisitRecord {
   const SiteVisitRecord({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
+    this.employeeCode = '',
     required this.employeeName,
     required this.siteName,
     this.projectCode,
@@ -19,6 +21,8 @@ class SiteVisitRecord {
 
   final int id;
   final int employeeId;
+  final String employeeUuid;
+  final String employeeCode;
   final String employeeName;
   final String siteName;
   final String? projectCode;
@@ -36,6 +40,8 @@ class SiteVisitRecord {
   Map<String, dynamic> toMap() => {
         if (id != 0) 'id': id,
         'employee_id': employeeId,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
+        if (employeeCode.isNotEmpty) 'employee_code': employeeCode,
         'employee_name': employeeName,
         'site_name': siteName,
         if (projectCode != null && projectCode!.isNotEmpty) 'project_code': projectCode,
@@ -54,6 +60,8 @@ class SiteVisitRecord {
   factory SiteVisitRecord.fromMap(Map<String, dynamic> map) => SiteVisitRecord(
         id: map['id'] as int? ?? 0,
         employeeId: map['employee_id'] as int? ?? 0,
+        employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
+        employeeCode: (map['employee_code'] ?? '').toString().trim().toUpperCase(),
         employeeName: map['employee_name'] as String? ?? '',
         siteName: map['site_name'] as String? ?? '',
         projectCode: map['project_code'] as String?,
@@ -72,6 +80,8 @@ class SiteVisitRecord {
   SiteVisitRecord copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? employeeName,
     String? siteName,
     String? projectCode,
@@ -89,6 +99,8 @@ class SiteVisitRecord {
     return SiteVisitRecord(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
+      employeeCode: employeeCode ?? this.employeeCode,
       employeeName: employeeName ?? this.employeeName,
       siteName: siteName ?? this.siteName,
       projectCode: projectCode ?? this.projectCode,

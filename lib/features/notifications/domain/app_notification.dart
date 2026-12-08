@@ -5,6 +5,7 @@ class AppNotification {
   final String type; // 'od_request', 'leave_request', 'incentive_request'
   final String requiredPermission;
   final String? senderId;
+  final String? senderUuid;
   final String? senderName;
   final String route;
   final DateTime createdAt;
@@ -19,6 +20,7 @@ class AppNotification {
     required this.type,
     required this.requiredPermission,
     this.senderId,
+    this.senderUuid,
     this.senderName,
     required this.route,
     required this.createdAt,
@@ -43,6 +45,7 @@ class AppNotification {
       'type': type,
       'required_permission': requiredPermission,
       'sender_id': senderId,
+      if (senderUuid != null && senderUuid!.isNotEmpty) 'sender_uuid': senderUuid,
       'sender_name': senderName,
       'route': route,
       'created_at': createdAt.toIso8601String(),
@@ -95,6 +98,7 @@ class AppNotification {
       type: map['type']?.toString() ?? '',
       requiredPermission: map['required_permission']?.toString() ?? '',
       senderId: map['sender_id']?.toString(),
+      senderUuid: map['sender_uuid']?.toString().trim(),
       senderName: map['sender_name']?.toString(),
       route: map['route']?.toString() ?? '',
       createdAt: parsedDate,
@@ -111,6 +115,7 @@ class AppNotification {
     String? type,
     String? requiredPermission,
     String? senderId,
+    String? senderUuid,
     String? senderName,
     String? route,
     DateTime? createdAt,
@@ -125,6 +130,7 @@ class AppNotification {
       type: type ?? this.type,
       requiredPermission: requiredPermission ?? this.requiredPermission,
       senderId: senderId ?? this.senderId,
+      senderUuid: senderUuid ?? this.senderUuid,
       senderName: senderName ?? this.senderName,
       route: route ?? this.route,
       createdAt: createdAt ?? this.createdAt,

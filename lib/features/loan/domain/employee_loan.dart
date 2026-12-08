@@ -101,6 +101,7 @@ class LoanEmiPauseRequest {
   final String requestId;
   final String loanId;
   final int employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String month; // e.g. "October 2026"
   final String reason;
@@ -118,6 +119,7 @@ class LoanEmiPauseRequest {
     required this.requestId,
     required this.loanId,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     required this.month,
     required this.reason,
@@ -140,6 +142,7 @@ class LoanEmiPauseRequest {
       'request_id': requestId,
       'loan_id': loanId,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'employee_name': employeeName,
       'month': month,
       'reason': reason,
@@ -166,6 +169,7 @@ class LoanEmiPauseRequest {
       requestId: map['request_id'] as String? ?? '',
       loanId: map['loan_id'] as String? ?? '',
       employeeId: map['employee_id'] as int? ?? 0,
+      employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
       employeeName: map['employee_name'] as String? ?? '',
       month: map['month'] as String? ?? '',
       reason: map['reason'] as String? ?? '',
@@ -185,6 +189,7 @@ class LoanEmiPauseRequest {
     String? requestId,
     String? loanId,
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? month,
     String? reason,
@@ -202,6 +207,7 @@ class LoanEmiPauseRequest {
       requestId: requestId ?? this.requestId,
       loanId: loanId ?? this.loanId,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       month: month ?? this.month,
       reason: reason ?? this.reason,
@@ -222,6 +228,7 @@ class EmployeeLoan {
   final int id;
   final String loanId; // e.g. LN001
   final int employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String employeeCustomId; // e.g. EMP-0001
   final String department;
@@ -260,6 +267,7 @@ class EmployeeLoan {
     required this.id,
     required this.loanId,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     required this.employeeCustomId,
     required this.department,
@@ -682,6 +690,7 @@ class EmployeeLoan {
       if (id != 0) 'id': id,
       'loan_id': loanId,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'employee_name': employeeName,
       'employee_custom_id': employeeCustomId,
       'department': department,
@@ -737,6 +746,7 @@ class EmployeeLoan {
       id: map['id'] as int? ?? 0,
       loanId: map['loan_id'] as String? ?? '',
       employeeId: map['employee_id'] as int? ?? 0,
+      employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
       employeeName: map['employee_name'] as String? ?? '',
       employeeCustomId: map['employee_custom_id'] as String? ?? '',
       department: map['department'] as String? ?? '',
@@ -775,6 +785,7 @@ class EmployeeLoan {
     int? id,
     String? loanId,
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? employeeCustomId,
     String? department,
@@ -811,6 +822,7 @@ class EmployeeLoan {
       id: id ?? this.id,
       loanId: loanId ?? this.loanId,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       employeeCustomId: employeeCustomId ?? this.employeeCustomId,
       department: department ?? this.department,

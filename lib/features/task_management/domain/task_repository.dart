@@ -3,6 +3,7 @@ import 'task_item.dart';
 abstract class TaskRepository {
   Future<List<TaskItem>> getTasks({
     String? assignedTo,
+    String? assignedToUuid,
     String? projectOrOfficeCode,
     String? status,
   });
@@ -15,7 +16,10 @@ abstract class TaskRepository {
 
   Future<void> deleteTask(String id);
 
-  Future<Map<String, double>> getHoursByProject({String? assignedTo});
+  Future<Map<String, double>> getHoursByProject({
+    String? assignedTo,
+    String? assignedToUuid,
+  });
 
   Future<String> getNextTaskCode();
 }

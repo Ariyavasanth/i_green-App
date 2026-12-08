@@ -175,7 +175,11 @@ class _ApplyPermissionPageState extends ConsumerState<ApplyPermissionPage> {
     final repo = ref.read(permissionRepositoryProvider);
 
     // Consecutive Days Validation Check
-    final allRequests = await repo.getEmployeeRequests(employeeId);
+    final allRequests = await repo.getEmployeeRequests(
+      employeeId,
+      employeeUuid: emp?.employeeUuid,
+      employeeCode: emp?.employeeId,
+    );
     final selDay = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
     for (final ex in allRequests) {
       if (ex.status == PermissionStatus.rejected || ex.status == PermissionStatus.cancelled) continue;
@@ -193,7 +197,12 @@ class _ApplyPermissionPageState extends ConsumerState<ApplyPermissionPage> {
       }
     }
 
-    final balance = await repo.getPermissionBalance(employeeId, _selectedDate);
+    final balance = await repo.getPermissionBalance(
+      employeeId,
+      _selectedDate,
+      employeeUuid: emp?.employeeUuid,
+      employeeCode: emp?.employeeId,
+    );
 
     // Validation Check: Does request exceed today's remaining or monthly remaining?
     if (_durationMinutes > balance.todayRemainingMinutes ||
@@ -211,6 +220,7 @@ class _ApplyPermissionPageState extends ConsumerState<ApplyPermissionPage> {
     try {
       final req = PermissionRequest(
         employeeId: employeeId,
+        employeeUuid: emp?.employeeUuid ?? '',
         employeeName: '${emp?.firstName ?? ""} ${emp?.lastName ?? ""}'.trim(),
         employeeCode: emp?.employeeId ?? '',
         department: emp?.department ?? '',

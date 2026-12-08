@@ -1,6 +1,7 @@
 class ClockEntry {
   final String id;
   final String employeeId;
+  final String employeeUuid;
   final String entryType; // 'WORK', 'LUNCH_BREAK', 'TEA_BREAK', 'MEETING', 'IDLE', 'SITE_VISIT', 'ON_DUTY'
   final DateTime startTime;
   final DateTime? endTime;
@@ -11,6 +12,7 @@ class ClockEntry {
   const ClockEntry({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.entryType,
     required this.startTime,
     this.endTime,
@@ -50,6 +52,7 @@ class ClockEntry {
     return {
       'id': id,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'entry_type': entryType,
       'start_time': startTime.toIso8601String(),
       'end_time': endTime?.toIso8601String(),
@@ -63,6 +66,7 @@ class ClockEntry {
     return ClockEntry(
       id: (map['id'] ?? '').toString(),
       employeeId: (map['employee_id'] ?? '').toString(),
+      employeeUuid: (map['employee_uuid'] ?? '').toString().trim(),
       entryType: (map['entry_type'] ?? 'WORK').toString(),
       startTime: _parseDateTime(map['start_time']),
       endTime: map['end_time'] != null ? _parseDateTime(map['end_time']) : null,
@@ -83,6 +87,7 @@ class ClockEntry {
   ClockEntry copyWith({
     String? id,
     String? employeeId,
+    String? employeeUuid,
     String? entryType,
     DateTime? startTime,
     DateTime? endTime,
@@ -93,6 +98,7 @@ class ClockEntry {
     return ClockEntry(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       entryType: entryType ?? this.entryType,
       startTime: startTime ?? this.startTime,
       endTime: endTime ?? this.endTime,

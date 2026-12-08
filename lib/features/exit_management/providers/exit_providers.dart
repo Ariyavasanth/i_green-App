@@ -21,7 +21,10 @@ final myExitRequestProvider = FutureProvider<ExitRequest?>((ref) async {
   final emp = ref.watch(currentEmployeeProvider);
   if (emp == null) return null;
   final repo = ref.watch(exitRepositoryProvider);
-  return repo.getExitRequestByEmployeeId(emp.employeeId);
+  return repo.getExitRequestByEmployeeId(
+    emp.employeeId,
+    employeeUuid: emp.employeeUuid,
+  );
 });
 
 final exitClearancesProvider = FutureProvider.family<List<DepartmentClearance>, int>(

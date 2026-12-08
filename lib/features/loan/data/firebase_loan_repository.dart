@@ -32,11 +32,72 @@ class FirebaseLoanRepository implements LoanRepository {
     }
   }
 
-  @override
-  Future<List<EmployeeLoan>> getLoansForEmployee(int employeeId) async {
+  Future<String> _resolveEmployeeUuid({
+    int employeeId = 0,
+    String employeeUuid = '',
+    String employeeCode = '',
+  }) async {
+    final existing = employeeUuid.trim();
+    if (existing.isNotEmpty) return existing;
     try {
+      final code = employeeCode.trim().toUpperCase();
+      if (code.isNotEmpty) {
+        final s = await _firestore
+            .collection('employees')
+            .where('employee_code', isEqualTo: code)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+      if (employeeId != 0) {
+        final s = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: employeeId)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  @override
+  Future<List<EmployeeLoan>> getLoansForEmployee(
+    int employeeId, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
+    try {
+      final targetUuid = (employeeUuid ?? '').trim();
+      final targetCode = (employeeCode ?? '').trim().toUpperCase();
+      final docsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+
+      if (targetUuid.isNotEmpty) {
+        final uuidSnap = await _loansRef.where('employee_uuid', isEqualTo: targetUuid).get();
+        for (final doc in uuidSnap.docs) {
+          docsById[doc.id] = doc;
+        }
+      }
+
       final snap = await _loansRef.where('employee_id', isEqualTo: employeeId).get();
-      final list = snap.docs.map((doc) => _loanFromFirestore(doc.data(), doc.id)).toList();
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final docUuid = (d['employee_uuid'] ?? '').toString().trim();
+        final docCode = (d['employee_custom_id'] ?? d['employee_code'] ?? '').toString().trim().toUpperCase();
+        if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
+          continue;
+        }
+        if (targetCode.isNotEmpty && docCode.isNotEmpty && docCode != targetCode) {
+          continue;
+        }
+        docsById.putIfAbsent(doc.id, () => doc);
+      }
+
+      final list = docsById.values.map((doc) => _loanFromFirestore(doc.data(), doc.id)).toList();
       list.sort((a, b) => b.id.compareTo(a.id));
       return list;
     } catch (_) {
@@ -77,21 +138,56 @@ class FirebaseLoanRepository implements LoanRepository {
   }
 
   @override
-  Future<EmployeeLoan?> getActiveLoanForEmployee(int employeeId, String month) async {
+  Future<EmployeeLoan?> getActiveLoanForEmployee(
+    int employeeId,
+    String month, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
     try {
+      final targetUuid = (employeeUuid ?? '').trim();
+      final targetCode = (employeeCode ?? '').trim().toUpperCase();
+      final docsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+
+      if (targetUuid.isNotEmpty) {
+        final uuidSnap = await _loansRef
+            .where('employee_uuid', isEqualTo: targetUuid)
+            .where('status', whereIn: ['Active', 'Approved'])
+            .get();
+        for (final d in uuidSnap.docs) {
+          docsById[d.id] = d;
+        }
+      }
+
       final snap = await _loansRef
           .where('employee_id', isEqualTo: employeeId)
           .where('status', whereIn: ['Active', 'Approved'])
           .get();
+      for (final d in snap.docs) {
+        final data = d.data();
+        final docUuid = (data['employee_uuid'] ?? '').toString().trim();
+        final docCode = (data['employee_custom_id'] ?? data['employee_code'] ?? '').toString().trim().toUpperCase();
+        if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
+          continue;
+        }
+        if (targetCode.isNotEmpty && docCode.isNotEmpty && docCode != targetCode) {
+          continue;
+        }
+        docsById.putIfAbsent(d.id, () => d);
+      }
 
-      List<EmployeeLoan> activeLoans = snap.docs
+      List<EmployeeLoan> activeLoans = docsById.values
           .map((d) => _loanFromFirestore(d.data(), d.id))
           .where((loan) => loan.actualRemainingBalance > 0)
           .toList();
 
       if (activeLoans.isEmpty) {
         // Fallback: search all loans for this employee
-        final allEmployeeLoans = await getLoansForEmployee(employeeId);
+        final allEmployeeLoans = await getLoansForEmployee(
+          employeeId,
+          employeeUuid: employeeUuid,
+          employeeCode: employeeCode,
+        );
         activeLoans = allEmployeeLoans
             .where((l) => (l.status == 'Active' || l.status == 'Approved') && l.actualRemainingBalance > 0)
             .toList();
@@ -116,9 +212,17 @@ class FirebaseLoanRepository implements LoanRepository {
   @override
   Future<void> saveLoan(EmployeeLoan loan) async {
     try {
+      final resolvedUuid = await _resolveEmployeeUuid(
+        employeeId: loan.employeeId,
+        employeeUuid: loan.employeeUuid,
+        employeeCode: loan.employeeCustomId,
+      );
       final docId = loan.loanId.isNotEmpty ? loan.loanId : 'loan_${loan.id}';
       final numericId = loan.id != 0 ? loan.id : (docId.hashCode & 0x7FFFFFFF);
-      final updatedLoan = loan.copyWith(id: numericId);
+      final updatedLoan = loan.copyWith(
+        id: numericId,
+        employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : loan.employeeUuid,
+      );
       final map = updatedLoan.toMap();
       map['id'] = numericId;
       map['updated_at'] = FieldValue.serverTimestamp();
@@ -344,10 +448,22 @@ class FirebaseLoanRepository implements LoanRepository {
       final loan = await getLoanByLoanId(request.loanId);
       if (loan == null) return;
 
+      final resolvedUuid = request.employeeUuid.isNotEmpty
+          ? request.employeeUuid
+          : (loan.employeeUuid.isNotEmpty
+              ? loan.employeeUuid
+              : await _resolveEmployeeUuid(
+                  employeeId: request.employeeId,
+                  employeeCode: loan.employeeCustomId,
+                ));
+      final enrichedRequest = resolvedUuid.isNotEmpty && request.employeeUuid.isEmpty
+          ? request.copyWith(employeeUuid: resolvedUuid)
+          : request;
+
       final docId = loan.loanId.isNotEmpty ? loan.loanId : 'loan_${loan.id}';
       // Replace existing request for same month if pending or append new
-      final updatedList = loan.pauseRequests.where((r) => r.requestId != request.requestId && r.month.trim().toLowerCase() != request.month.trim().toLowerCase()).toList();
-      updatedList.add(request);
+      final updatedList = loan.pauseRequests.where((r) => r.requestId != enrichedRequest.requestId && r.month.trim().toLowerCase() != enrichedRequest.month.trim().toLowerCase()).toList();
+      updatedList.add(enrichedRequest);
 
       await _loansRef.doc(docId).update({
         'pause_requests': updatedList.map((r) => r.toMap()).toList(),

@@ -2,6 +2,8 @@ class IncentiveRequest {
   final int? id;
   final String requestId;
   final int? employeeId;
+  final String employeeUuid;
+  final String employeeCode;
   final String employeeName;
   final String designation;
   final String site;
@@ -20,6 +22,8 @@ class IncentiveRequest {
     this.id,
     required this.requestId,
     this.employeeId,
+    this.employeeUuid = '',
+    this.employeeCode = '',
     required this.employeeName,
     required this.designation,
     required this.site,
@@ -40,6 +44,8 @@ class IncentiveRequest {
       if (id != null) 'id': id,
       'request_id': requestId,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
+      if (employeeCode.isNotEmpty) 'employee_code': employeeCode,
       'employee_name': employeeName,
       'designation': designation,
       'site': site,
@@ -61,6 +67,8 @@ class IncentiveRequest {
       id: map['id'] as int?,
       requestId: map['request_id'] as String? ?? '',
       employeeId: map['employee_id'] as int?,
+      employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
+      employeeCode: (map['employee_code'] ?? '').toString().trim().toUpperCase(),
       employeeName: map['employee_name'] as String? ?? '',
       designation: map['designation'] as String? ?? 'Operator',
       site: map['site'] as String? ?? '',
@@ -81,6 +89,8 @@ class IncentiveRequest {
     int? id,
     String? requestId,
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? employeeName,
     String? designation,
     String? site,
@@ -99,6 +109,8 @@ class IncentiveRequest {
       id: id ?? this.id,
       requestId: requestId ?? this.requestId,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
+      employeeCode: employeeCode ?? this.employeeCode,
       employeeName: employeeName ?? this.employeeName,
       designation: designation ?? this.designation,
       site: site ?? this.site,

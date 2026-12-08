@@ -88,15 +88,78 @@ class FirebasePayrollRepository implements PayrollRepository {
   }
 
 
-  @override
-  Future<PayrollRecord?> getPayrollRecordForEmployee(int employeeId, String month) async {
+  Future<({String uuid, String code})> _resolveEmployeeIdentity({
+    int employeeId = 0,
+    String employeeUuid = '',
+    String employeeCode = '',
+  }) async {
+    var uuid = employeeUuid.trim();
+    var code = employeeCode.trim().toUpperCase();
+    if (uuid.isNotEmpty) return (uuid: uuid, code: code);
     try {
+      QuerySnapshot<Map<String, dynamic>> snap;
+      if (code.isNotEmpty) {
+        snap = await _firestore
+            .collection('employees')
+            .where('employee_code', isEqualTo: code)
+            .limit(1)
+            .get();
+      } else if (employeeId != 0) {
+        snap = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: employeeId)
+            .limit(1)
+            .get();
+      } else {
+        return (uuid: '', code: code);
+      }
+      if (snap.docs.isNotEmpty) {
+        final d = snap.docs.first.data();
+        uuid = (d['employee_uuid'] ?? '').toString().trim();
+        if (code.isEmpty) {
+          code = (d['employee_code'] ?? d['employee_id'] ?? '').toString().trim().toUpperCase();
+        }
+      }
+    } catch (_) {}
+    return (uuid: uuid, code: code);
+  }
+
+  @override
+  Future<PayrollRecord?> getPayrollRecordForEmployee(
+    int employeeId,
+    String month, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
+    try {
+      final targetUuid = (employeeUuid ?? '').trim();
+      final targetCode = (employeeCode ?? '').trim().toUpperCase();
+      if (targetUuid.isNotEmpty) {
+        final uuidSnap = await _payrollsRef
+            .where('employee_uuid', isEqualTo: targetUuid)
+            .where('month', isEqualTo: month)
+            .get();
+        if (uuidSnap.docs.isNotEmpty) {
+          return _recordFromFirestore(uuidSnap.docs.first.data(), uuidSnap.docs.first.id);
+        }
+      }
       final snap = await _payrollsRef
           .where('employee_id', isEqualTo: employeeId)
           .where('month', isEqualTo: month)
           .get();
-      if (snap.docs.isEmpty) return null;
-      return _recordFromFirestore(snap.docs.first.data(), snap.docs.first.id);
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final docUuid = (d['employee_uuid'] ?? '').toString().trim();
+        final docCode = (d['employee_code'] ?? '').toString().trim().toUpperCase();
+        if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
+          continue;
+        }
+        if (targetCode.isNotEmpty && docCode.isNotEmpty && docCode != targetCode) {
+          continue;
+        }
+        return _recordFromFirestore(d, doc.id);
+      }
+      return null;
     } catch (_) {
       return null;
     }
@@ -105,11 +168,35 @@ class FirebasePayrollRepository implements PayrollRepository {
 
   @override
   Future<PayrollRecord> savePayrollRecord(PayrollRecord record) async {
-    final docId = '${record.employeeId}_${record.month.replaceAll(' ', '_')}';
+    final identity = await _resolveEmployeeIdentity(
+      employeeId: record.employeeId,
+      employeeUuid: record.employeeUuid,
+      employeeCode: record.employeeCode,
+    );
+    final enrichedRecord = record.copyWith(
+      employeeUuid: identity.uuid.isNotEmpty ? identity.uuid : record.employeeUuid,
+      employeeCode: identity.code.isNotEmpty ? identity.code : record.employeeCode,
+    );
+    final keyPart = enrichedRecord.employeeCode.isNotEmpty
+        ? enrichedRecord.employeeCode
+        : enrichedRecord.employeeId.toString();
+    final legacyDocId = '${enrichedRecord.employeeId}_${enrichedRecord.month.replaceAll(' ', '_')}';
+    final docId = '${keyPart}_${enrichedRecord.month.replaceAll(' ', '_')}';
     
     // Check if existing record is already PAID or PROCESSED in Firestore -> REJECT ALL MUTATIONS
     try {
       DocumentSnapshot<Map<String, dynamic>>? existingDoc = await _payrollsRef.doc(docId).get();
+      if (!existingDoc.exists && docId != legacyDocId) {
+        final legSnap = await _payrollsRef.doc(legacyDocId).get();
+        if (legSnap.exists) {
+          final legUuid = (legSnap.data()?['employee_uuid'] ?? '').toString().trim();
+          final legCode = (legSnap.data()?['employee_code'] ?? '').toString().trim().toUpperCase();
+          if ((enrichedRecord.employeeUuid.isEmpty || legUuid.isEmpty || legUuid == enrichedRecord.employeeUuid) &&
+              (enrichedRecord.employeeCode.isEmpty || legCode.isEmpty || legCode == enrichedRecord.employeeCode)) {
+            existingDoc = legSnap;
+          }
+        }
+      }
       Map<String, dynamic>? data = existingDoc.exists ? existingDoc.data() : null;
 
       if (data == null && record.id != 0) {
@@ -141,27 +228,32 @@ class FirebasePayrollRepository implements PayrollRepository {
     }
 
     try {
-      final map = record.toMap();
-      final numericId = record.id != 0 ? record.id : (docId.hashCode & 0x7FFFFFFF);
+      final map = enrichedRecord.toMap();
+      final numericId = enrichedRecord.id != 0 ? enrichedRecord.id : (docId.hashCode & 0x7FFFFFFF);
       map['id'] = numericId;
       map['updated_at'] = FieldValue.serverTimestamp();
       await _payrollsRef.doc(docId).set(map, SetOptions(merge: true));
 
       // Record loan repayment if status is Paid and companyLoan > 0
-      if (record.status.trim().toUpperCase() == 'PAID' && record.companyLoan > 0) {
+      if (enrichedRecord.status.trim().toUpperCase() == 'PAID' && enrichedRecord.companyLoan > 0) {
         try {
           final loanRepo = _loanRepository ?? FirebaseLoanRepository(firestore: _firestore);
           EmployeeLoan? targetLoan;
-          if (record.loanDescription.isNotEmpty) {
-            final match = RegExp(r'LN\d+').firstMatch(record.loanDescription);
-            final loanIdToFind = match != null ? match.group(0)! : record.loanDescription.trim();
+          if (enrichedRecord.loanDescription.isNotEmpty) {
+            final match = RegExp(r'LN\d+').firstMatch(enrichedRecord.loanDescription);
+            final loanIdToFind = match != null ? match.group(0)! : enrichedRecord.loanDescription.trim();
             targetLoan = await loanRepo.getLoanByLoanId(loanIdToFind);
           }
-          targetLoan ??= await loanRepo.getActiveLoanForEmployee(record.employeeId, record.month);
+          targetLoan ??= await loanRepo.getActiveLoanForEmployee(
+            enrichedRecord.employeeId,
+            enrichedRecord.month,
+            employeeUuid: enrichedRecord.employeeUuid,
+            employeeCode: enrichedRecord.employeeCode,
+          );
 
           if (targetLoan != null) {
             // Check if this deduction recovered a deferred EMI pause
-            final unrecovered = targetLoan.getUnrecoveredDeferredRequestBefore(record.month);
+            final unrecovered = targetLoan.getUnrecoveredDeferredRequestBefore(enrichedRecord.month);
             if (unrecovered != null) {
               await loanRepo.markPauseRequestRecovered(
                 loanId: targetLoan.loanId,
@@ -172,18 +264,18 @@ class FirebasePayrollRepository implements PayrollRepository {
             await loanRepo.recordRepayment(
               loanId: targetLoan.loanId,
               payrollId: docId,
-              month: record.month,
-              amount: record.companyLoan,
-              paymentDate: record.paymentDate,
-              referenceNote: 'Payroll deduction for ${record.month}',
+              month: enrichedRecord.month,
+              amount: enrichedRecord.companyLoan,
+              paymentDate: enrichedRecord.paymentDate,
+              referenceNote: 'Payroll deduction for ${enrichedRecord.month}',
             );
           }
         } catch (_) {}
       }
 
-      return record.copyWith(id: numericId);
+      return enrichedRecord.copyWith(id: numericId);
     } catch (_) {
-      return record;
+      return enrichedRecord;
     }
   }
 
@@ -233,10 +325,38 @@ class FirebasePayrollRepository implements PayrollRepository {
 
 
   @override
-  Future<List<PayrollRecord>> getPayrollRecordsForEmployee(int employeeId) async {
+  Future<List<PayrollRecord>> getPayrollRecordsForEmployee(
+    int employeeId, {
+    String? employeeUuid,
+    String? employeeCode,
+  }) async {
     try {
+      final targetUuid = (employeeUuid ?? '').trim();
+      final targetCode = (employeeCode ?? '').trim().toUpperCase();
+      final docsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+
+      if (targetUuid.isNotEmpty) {
+        final uuidSnap = await _payrollsRef.where('employee_uuid', isEqualTo: targetUuid).get();
+        for (final doc in uuidSnap.docs) {
+          docsById[doc.id] = doc;
+        }
+      }
+
       final snap = await _payrollsRef.where('employee_id', isEqualTo: employeeId).get();
-      final list = snap.docs.map((doc) => _recordFromFirestore(doc.data(), doc.id)).toList();
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final docUuid = (d['employee_uuid'] ?? '').toString().trim();
+        final docCode = (d['employee_code'] ?? '').toString().trim().toUpperCase();
+        if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
+          continue;
+        }
+        if (targetCode.isNotEmpty && docCode.isNotEmpty && docCode != targetCode) {
+          continue;
+        }
+        docsById.putIfAbsent(doc.id, () => doc);
+      }
+
+      final list = docsById.values.map((doc) => _recordFromFirestore(doc.data(), doc.id)).toList();
       list.sort((a, b) {
         try {
           final dateA = DateTime.parse(a.paymentDate.isNotEmpty ? a.paymentDate.split('-').reversed.join('-') : '1970-01-01');

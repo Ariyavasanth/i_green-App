@@ -2,7 +2,10 @@ import 'exit_model.dart';
 
 abstract class ExitRepository {
   Future<List<ExitRequest>> getAllExitRequests();
-  Future<ExitRequest?> getExitRequestByEmployeeId(String employeeId);
+  Future<ExitRequest?> getExitRequestByEmployeeId(
+    String employeeId, {
+    String? employeeUuid,
+  });
   Future<ExitRequest?> getExitRequestById(int id);
   Future<int> submitExitRequest(ExitRequest request);
   Future<void> updateExitRequestStatus(int id, String status);

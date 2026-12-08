@@ -4,6 +4,7 @@ class OnDutyAssignment {
   const OnDutyAssignment({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     this.employeeUid,
     this.employeeCode,
     this.organizationId,
@@ -76,6 +77,7 @@ class OnDutyAssignment {
 
   final int id;
   final int employeeId;
+  final String employeeUuid;
   final String? employeeUid;
   final String? employeeCode;
   final String? organizationId;
@@ -333,6 +335,7 @@ class OnDutyAssignment {
   Map<String, dynamic> toMap() => {
         if (id != 0) 'id': id,
         'employee_id': employeeId,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
         if (employeeUid != null && employeeUid!.isNotEmpty) 'employee_uid': employeeUid,
         if (employeeCode != null && employeeCode!.isNotEmpty) 'employee_code': employeeCode,
         if (organizationId != null && organizationId!.isNotEmpty) 'organization_id': organizationId,
@@ -518,6 +521,7 @@ class OnDutyAssignment {
     return OnDutyAssignment(
       id: parseId(map['id']),
       employeeId: parseId(map['employee_id']),
+      employeeUuid: (map['employee_uuid'] ?? '').toString().trim(),
       employeeUid: (map['employee_uid'] ?? map['uid'])?.toString(),
       employeeCode: (map['employee_code'] ?? (map['employee_id'] is String ? map['employee_id'] : null))?.toString(),
       organizationId: (map['organization_id'] ?? map['organizationId'] ?? map['org_id'])?.toString(),
@@ -603,6 +607,7 @@ class OnDutyAssignment {
   OnDutyAssignment copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
     String? employeeUid,
     String? employeeCode,
     String? organizationId,
@@ -675,6 +680,7 @@ class OnDutyAssignment {
     return OnDutyAssignment(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeUid: employeeUid ?? this.employeeUid,
       employeeCode: employeeCode ?? this.employeeCode,
       organizationId: organizationId ?? this.organizationId,

@@ -248,7 +248,9 @@ class _NotificationsPopoverState extends ConsumerState<NotificationsPopover> {
   @override
   Widget build(BuildContext context) {
     final currentEmp = ref.watch(currentEmployeeProvider);
-    final empIdStr = currentEmp?.id.toString() ?? '';
+    final empIdStr = (currentEmp?.employeeUuid.trim().isNotEmpty == true)
+        ? currentEmp!.employeeUuid.trim()
+        : (currentEmp?.id.toString() ?? '');
     final notificationsAsync = ref.watch(combinedNotificationsProvider);
 
     return Container(

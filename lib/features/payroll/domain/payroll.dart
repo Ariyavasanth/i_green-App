@@ -3,6 +3,8 @@ import '../../attendance/domain/monthly_attendance_result.dart';
 class PayrollRecord {
   final int id;
   final int employeeId;
+  final String employeeUuid;
+  final String employeeCode;
   final String employeeName;
   final String month;
   
@@ -93,6 +95,8 @@ class PayrollRecord {
   const PayrollRecord({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
+    this.employeeCode = '',
     required this.employeeName,
     required this.month,
     required this.presentDays,
@@ -175,6 +179,8 @@ class PayrollRecord {
     return {
       if (id != 0) 'id': id,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
+      if (employeeCode.isNotEmpty) 'employee_code': employeeCode,
       'employee_name': employeeName,
       'month': month,
       'present_days': presentDays,
@@ -244,6 +250,8 @@ class PayrollRecord {
     return PayrollRecord(
       id: map['id'] as int? ?? 0,
       employeeId: map['employee_id'] as int? ?? 0,
+      employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
+      employeeCode: (map['employee_code'] ?? '').toString().trim().toUpperCase(),
       employeeName: map['employee_name'] as String? ?? '',
       month: map['month'] as String? ?? '',
       presentDays: map['present_days'] as int? ?? map['present_count'] as int? ?? 0,
@@ -308,6 +316,8 @@ class PayrollRecord {
   PayrollRecord copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? employeeName,
     String? month,
     int? presentDays,
@@ -370,6 +380,8 @@ class PayrollRecord {
     return PayrollRecord(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
+      employeeCode: employeeCode ?? this.employeeCode,
       employeeName: employeeName ?? this.employeeName,
       month: month ?? this.month,
       presentDays: presentDays ?? this.presentDays,

@@ -1649,7 +1649,8 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
       updatedSessions.add(newSession);
     }
 
-    final employee = await _getEmployeeById(employeeId);
+    final employee = await _getEmployeeById(employeeCode.isNotEmpty ? employeeCode : employeeId);
+    final empUuid = employee?.employeeUuid.trim() ?? '';
     final currentReqHours = (employee?.requiredWorkingHours ?? 0) > 0 ? employee!.requiredWorkingHours : 9.0;
     final currentSchedIn = employee?.inTime.trim() ?? '';
     final currentSchedOut = employee?.outTime.trim() ?? '';
@@ -1657,6 +1658,7 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     final AttendanceRecord updatedRecord;
     if (existingRecord != null) {
       updatedRecord = existingRecord.copyWith(
+        employeeUuid: empUuid.isNotEmpty ? empUuid : existingRecord.employeeUuid,
         employeeCode: employeeCode.isNotEmpty ? employeeCode : existingRecord.employeeCode,
         employeeName: employeeName.isNotEmpty ? employeeName : existingRecord.employeeName,
         time: existingRecord.time.isNotEmpty ? existingRecord.time : time,
@@ -1691,6 +1693,7 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
       updatedRecord = AttendanceRecord(
         id: employeeId * 10000 + DateTime.now().millisecondsSinceEpoch % 10000,
         employeeId: employeeId,
+        employeeUuid: empUuid,
         employeeCode: employeeCode,
         employeeName: employeeName,
         date: normDate,
@@ -1983,7 +1986,9 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     }
 
     // 6. Update the AttendanceRecord preserving top-level legacy fields
+    final empUuid = employee?.employeeUuid.trim() ?? '';
     final updatedRecord = existingRecord.copyWith(
+      employeeUuid: empUuid.isNotEmpty ? empUuid : existingRecord.employeeUuid,
       employeeCode: employeeCode.isNotEmpty ? employeeCode : existingRecord.employeeCode,
       employeeName: employeeName.isNotEmpty ? employeeName : existingRecord.employeeName,
       checkOutTime: time,
@@ -2262,8 +2267,10 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     }
 
     final AttendanceRecord updatedRecord;
+    final empUuid = employee?.employeeUuid.trim() ?? '';
     if (existingRecord != null) {
       updatedRecord = existingRecord.copyWith(
+        employeeUuid: empUuid.isNotEmpty ? empUuid : existingRecord.employeeUuid,
         employeeCode: employeeCode.isNotEmpty ? employeeCode : existingRecord.employeeCode,
         employeeName: employeeName.isNotEmpty ? employeeName : existingRecord.employeeName,
         time: existingRecord.time.isNotEmpty ? existingRecord.time : time,
@@ -2287,6 +2294,7 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
       updatedRecord = AttendanceRecord(
         id: employeeId * 10000 + DateTime.now().millisecondsSinceEpoch % 10000,
         employeeId: employeeId,
+        employeeUuid: empUuid,
         employeeCode: employeeCode,
         employeeName: employeeName,
         date: normDate,
@@ -2354,10 +2362,11 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     String afterCompletionOption = 'RETURN_TO_OFFICE',
   }) async {
     final normDate = _normalizeDateKey(date);
+    final preEmp = await _getEmployeeById(employeeCode.isNotEmpty ? employeeCode : employeeId);
     if (employeeCode.isEmpty) {
-      final emp = await _getEmployeeById(employeeId);
-      employeeCode = emp?.employeeId.trim().toUpperCase() ?? '';
+      employeeCode = preEmp?.employeeId.trim().toUpperCase() ?? '';
     }
+    final preEmpUuid = preEmp?.employeeUuid.trim() ?? '';
     final docId = '${employeeId}_${normDate.replaceAll('-', '')}';
 
     AttendanceRecord? existingRecord = await getAttendanceRecordForDate(employeeId, date);
@@ -2551,6 +2560,7 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     }
 
     final updatedRecord = existingRecord.copyWith(
+      employeeUuid: preEmpUuid.isNotEmpty ? preEmpUuid : existingRecord.employeeUuid,
       employeeCode: employeeCode.isNotEmpty ? employeeCode : existingRecord.employeeCode,
       employeeName: employeeName.isNotEmpty ? employeeName : existingRecord.employeeName,
       checkOutTime: isCheckoutFromOd ? time : '',
@@ -2665,10 +2675,13 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
   }) async {
     final normDate = _normalizeDateKey(date);
     final docId = '${employeeId}_${normDate.replaceAll('-', '')}';
+    final emp = await _getEmployeeById(employeeCode.isNotEmpty ? employeeCode : employeeId);
+    final empUuid = emp?.employeeUuid.trim() ?? '';
 
     final rec = AttendanceRecord(
       id: employeeId * 10000 + DateTime.now().millisecondsSinceEpoch % 10000,
       employeeId: employeeId,
+      employeeUuid: empUuid,
       employeeCode: employeeCode,
       employeeName: employeeName,
       date: normDate,
@@ -2694,6 +2707,10 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     );
     _localMemoryCache['${employeeId}_$date'] = rec;
     _localMemoryCache['${employeeId}_$normDate'] = rec;
+    if (empUuid.isNotEmpty) {
+      _localMemoryCache['${empUuid}_$date'] = rec;
+      _localMemoryCache['${empUuid}_$normDate'] = rec;
+    }
     if (employeeCode.isNotEmpty) {
       _localMemoryCache['${employeeCode}_$date'] = rec;
       _localMemoryCache['${employeeCode}_$normDate'] = rec;
@@ -2877,7 +2894,13 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
       }
     }
 
+    final empUuid = (employee?.employeeUuid.trim() ?? '').isNotEmpty
+        ? employee!.employeeUuid.trim()
+        : ((preEmp?.employeeUuid.trim() ?? '').isNotEmpty
+            ? preEmp!.employeeUuid.trim()
+            : record.employeeUuid);
     final updatedRec = record.copyWith(
+      employeeUuid: empUuid,
       checkOutTime: checkOutTime,
       totalHours: hours,
       status: finalStatus,
@@ -2955,9 +2978,17 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
 
     String status = record.status;
     String notes = record.notes;
+    final resolvedEmployee = await _getEmployeeById(
+      record.employeeUuid.isNotEmpty
+          ? record.employeeUuid
+          : (record.employeeCode.isNotEmpty ? record.employeeCode : record.employeeId),
+    );
+    final resolvedUuid = (resolvedEmployee?.employeeUuid.trim() ?? '').isNotEmpty
+        ? resolvedEmployee!.employeeUuid.trim()
+        : record.employeeUuid;
 
     if (inTime.isNotEmpty && outTime.isNotEmpty) {
-      final employee = await _getEmployeeById(record.employeeId);
+      final employee = resolvedEmployee;
       final isWeeklyOff = _isWeeklyOffDay(employee, record.date);
       final isDynamic = employee?.isDynamicEmployee ?? false;
       final requiredHours = (employee?.requiredWorkingHours ?? 0) > 0
@@ -3016,6 +3047,7 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
     }
 
     final toSave = record.copyWith(
+      employeeUuid: resolvedUuid,
       time: inTime,
       checkInTime: inTime,
       status: status,
@@ -3096,8 +3128,11 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
   @override
   Future<void> logAttendanceAttempt({required int employeeId, required String employeeName, required String date, required String time, required String verificationStatus, required double similarityScore, required String message}) async {
     try {
+      final emp = await _getEmployeeById(employeeId);
       await _attemptsRef.add({
         'employee_id': employeeId,
+        'employee_uuid': emp?.employeeUuid.trim() ?? '',
+        'employee_code': emp?.employeeId.trim().toUpperCase() ?? '',
         'employee_name': employeeName,
         'date': date,
         'time': time,
@@ -3215,10 +3250,16 @@ class FirebaseAttendanceRepository implements AttendanceRepository {
       }
 
       for (final data in employeeDocs) {
+        final uuidStr = (data['employee_uuid'] ?? '').toString().trim();
         final docId = (data['__doc_id'] ?? '').toString();
         final docIdUpper = docId.toUpperCase();
         final codeStr = (data['employee_code'] ?? data['employee_id'] ?? '').toString().trim().toUpperCase();
         final dataId = data['id'] is int ? data['id'] as int : (int.tryParse(data['id']?.toString() ?? '') ?? 0);
+
+        // 0. Canonical employee_uuid match (highest priority)
+        if (uuidStr.isNotEmpty && uuidStr == idStr) {
+          return Employee.fromMap(data);
+        }
 
         // 1. String code / doc ID exact match (primary — uniquely identifies an employee)
         if (docIdUpper == idUpper || codeStr == idUpper) {

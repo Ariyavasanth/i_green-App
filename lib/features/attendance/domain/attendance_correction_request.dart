@@ -5,6 +5,7 @@ class AttendanceCorrectionRequest {
     required this.id,
     required this.employeeId,
     required this.employeeCode,
+    this.employeeUuid = '',
     required this.employeeName,
     this.department = '',
     required this.date,
@@ -24,6 +25,7 @@ class AttendanceCorrectionRequest {
   final String id;
   final int employeeId;
   final String employeeCode;
+  final String employeeUuid;
   final String employeeName;
   final String department;
   final String date; // YYYY-MM-DD
@@ -44,6 +46,7 @@ class AttendanceCorrectionRequest {
       'id': id,
       'employee_id': employeeId,
       'employee_code': employeeCode,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'employee_name': employeeName,
       'department': department,
       'date': date,
@@ -74,6 +77,7 @@ class AttendanceCorrectionRequest {
           ? map['employee_id'] as int
           : int.tryParse(map['employee_id']?.toString() ?? '0') ?? 0,
       employeeCode: (map['employee_code'] ?? '').toString(),
+      employeeUuid: (map['employee_uuid'] ?? '').toString().trim(),
       employeeName: (map['employee_name'] ?? '').toString(),
       department: (map['department'] ?? '').toString(),
       date: (map['date'] ?? '').toString(),

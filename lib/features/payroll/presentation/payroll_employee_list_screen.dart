@@ -1214,10 +1214,28 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
 
         try {
           // 1. Fetch individual dependencies
-          final empAttendance = await attendanceRepo.getAttendanceRecords(emp.id);
-          final empLeaves = await leaveRepo.getLeaveRequests(emp.id);
-          final empOnDuty = await onDutyRepo.getAssignmentsForEmployee(employeeId: emp.id, date: null);
-          final activeLoan = await loanRepo.getActiveLoanForEmployee(emp.id, month);
+          final empAttendance = await attendanceRepo.getAttendanceRecordsForEmployee(
+            employeeId: emp.id,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+          );
+          final empLeaves = await leaveRepo.getLeaveRequests(
+            emp.id,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+          );
+          final empOnDuty = await onDutyRepo.getAssignmentsForEmployee(
+            employeeId: emp.id,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+            date: null,
+          );
+          final activeLoan = await loanRepo.getActiveLoanForEmployee(
+            emp.id,
+            month,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+          );
 
           // 2. Lookup upload input override if available
           final override = _appliedOverrides[emp.id.toString()] ??
@@ -1260,8 +1278,9 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
           if (override?.incentive == null && incentiveMetrics.totalEarnedIncentive > 0) {
             await ref.read(incentiveRepositoryProvider).savePayoutLedger(
               IncentivePayoutLedger(
-                id: 'ledger_${emp.id}_${month.replaceAll(' ', '_')}',
+                id: 'ledger_${emp.employeeUuid.isNotEmpty ? emp.employeeUuid : emp.id}_${month.replaceAll(' ', '_')}',
                 employeeId: emp.id,
+                employeeUuid: emp.employeeUuid,
                 employeeName: emp.fullName,
                 earnedCycle: month,
                 totalEarnedAmount: incentiveMetrics.totalEarnedIncentive,
@@ -1933,15 +1952,44 @@ class _PayrollEmployeeListScreenState extends ConsumerState<PayrollEmployeeListS
     final resolvedRecords = <PayrollRecord>[];
 
     for (final emp in matchingEmployees) {
-      final existingRecord = records.where((r) => r.employeeId == emp.id && r.id != 0).firstOrNull;
+      final empUuid = emp.employeeUuid.trim();
+      final empCodeUpper = emp.employeeId.trim().toUpperCase();
+      final existingRecord = records.where((r) {
+        if (r.id == 0) return false;
+        if (empUuid.isNotEmpty && r.employeeUuid.isNotEmpty) {
+          return r.employeeUuid == empUuid;
+        }
+        if (empCodeUpper.isNotEmpty && r.employeeCode.isNotEmpty) {
+          return r.employeeCode.trim().toUpperCase() == empCodeUpper;
+        }
+        return r.employeeId == emp.id;
+      }).firstOrNull;
       if (existingRecord != null) {
         resolvedRecords.add(existingRecord);
       } else {
         try {
-          final empAttendance = await attendanceRepo.getAttendanceRecords(emp.id);
-          final empLeaves = await leaveRepo.getLeaveRequests(emp.id);
-          final empOnDuty = await onDutyRepo.getAssignmentsForEmployee(employeeId: emp.id, date: null);
-          final activeLoan = await loanRepo.getActiveLoanForEmployee(emp.id, _submittedMonth!);
+          final empAttendance = await attendanceRepo.getAttendanceRecordsForEmployee(
+            employeeId: emp.id,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+          );
+          final empLeaves = await leaveRepo.getLeaveRequests(
+            emp.id,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+          );
+          final empOnDuty = await onDutyRepo.getAssignmentsForEmployee(
+            employeeId: emp.id,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+            date: null,
+          );
+          final activeLoan = await loanRepo.getActiveLoanForEmployee(
+            emp.id,
+            _submittedMonth!,
+            employeeUuid: emp.employeeUuid,
+            employeeCode: emp.employeeId,
+          );
 
           final override = _appliedOverrides[emp.id.toString()] ??
               _appliedOverrides[emp.employeeId.trim().toLowerCase()];

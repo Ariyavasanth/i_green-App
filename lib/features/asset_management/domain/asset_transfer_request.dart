@@ -6,9 +6,11 @@ class AssetTransferRequest {
     required this.assetTypeName,
     required this.serialNumber,
     required this.fromEmployeeId,
+    this.fromEmployeeUuid = '',
     required this.fromEmployeeName,
     required this.fromEmployeeCode,
     required this.toEmployeeId,
+    this.toEmployeeUuid = '',
     required this.toEmployeeName,
     required this.toEmployeeCode,
     required this.transferDate,
@@ -24,9 +26,11 @@ class AssetTransferRequest {
   final String assetTypeName;
   final String serialNumber;
   final int fromEmployeeId;
+  final String fromEmployeeUuid;
   final String fromEmployeeName;
   final String fromEmployeeCode;
   final int toEmployeeId;
+  final String toEmployeeUuid;
   final String toEmployeeName;
   final String toEmployeeCode;
   final String transferDate;
@@ -42,9 +46,11 @@ class AssetTransferRequest {
     String? assetTypeName,
     String? serialNumber,
     int? fromEmployeeId,
+    String? fromEmployeeUuid,
     String? fromEmployeeName,
     String? fromEmployeeCode,
     int? toEmployeeId,
+    String? toEmployeeUuid,
     String? toEmployeeName,
     String? toEmployeeCode,
     String? transferDate,
@@ -60,9 +66,11 @@ class AssetTransferRequest {
         assetTypeName: assetTypeName ?? this.assetTypeName,
         serialNumber: serialNumber ?? this.serialNumber,
         fromEmployeeId: fromEmployeeId ?? this.fromEmployeeId,
+        fromEmployeeUuid: fromEmployeeUuid ?? this.fromEmployeeUuid,
         fromEmployeeName: fromEmployeeName ?? this.fromEmployeeName,
         fromEmployeeCode: fromEmployeeCode ?? this.fromEmployeeCode,
         toEmployeeId: toEmployeeId ?? this.toEmployeeId,
+        toEmployeeUuid: toEmployeeUuid ?? this.toEmployeeUuid,
         toEmployeeName: toEmployeeName ?? this.toEmployeeName,
         toEmployeeCode: toEmployeeCode ?? this.toEmployeeCode,
         transferDate: transferDate ?? this.transferDate,
@@ -79,9 +87,11 @@ class AssetTransferRequest {
         'asset_type_name': assetTypeName,
         'serial_number': serialNumber,
         'from_employee_id': fromEmployeeId,
+        if (fromEmployeeUuid.isNotEmpty) 'from_employee_uuid': fromEmployeeUuid,
         'from_employee_name': fromEmployeeName,
         'from_employee_code': fromEmployeeCode,
         'to_employee_id': toEmployeeId,
+        if (toEmployeeUuid.isNotEmpty) 'to_employee_uuid': toEmployeeUuid,
         'to_employee_name': toEmployeeName,
         'to_employee_code': toEmployeeCode,
         'transfer_date': transferDate,
@@ -100,9 +110,11 @@ class AssetTransferRequest {
       assetTypeName: map['asset_type_name'] as String? ?? '',
       serialNumber: map['serial_number'] as String? ?? '',
       fromEmployeeId: asInt(map['from_employee_id']),
+      fromEmployeeUuid: (map['from_employee_uuid'] ?? '').toString().trim(),
       fromEmployeeName: map['from_employee_name'] as String? ?? '',
       fromEmployeeCode: map['from_employee_code'] as String? ?? '',
       toEmployeeId: asInt(map['to_employee_id']),
+      toEmployeeUuid: (map['to_employee_uuid'] ?? '').toString().trim(),
       toEmployeeName: map['to_employee_name'] as String? ?? '',
       toEmployeeCode: map['to_employee_code'] as String? ?? '',
       transferDate: map['transfer_date'] as String? ?? '',

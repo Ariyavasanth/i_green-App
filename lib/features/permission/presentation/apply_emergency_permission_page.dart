@@ -90,6 +90,7 @@ class _ApplyEmergencyPermissionPageState extends ConsumerState<ApplyEmergencyPer
 
       final req = PermissionRequest(
         employeeId: employeeId,
+        employeeUuid: emp.employeeUuid,
         employeeName: '${emp.firstName} ${emp.lastName}'.trim(),
         employeeCode: emp.employeeId,
         department: emp.department,

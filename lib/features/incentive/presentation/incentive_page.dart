@@ -132,6 +132,8 @@ class _IncentivePageState extends ConsumerState<IncentivePage> {
     final newRequest = IncentiveRequest(
       requestId: 'INC-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
       employeeId: currentEmp?.id,
+      employeeUuid: currentEmp?.employeeUuid ?? '',
+      employeeCode: currentEmp?.employeeId ?? '',
       employeeName: empName,
       designation: activeDesignation,
       site: _selectedProject,

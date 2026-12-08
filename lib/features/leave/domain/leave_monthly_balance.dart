@@ -1,6 +1,7 @@
 class LeaveMonthlyBalance {
   final int id;
   final int employeeId;
+  final String employeeUuid;
   final String leaveType;
   final int periodYear;
   final int periodMonth;
@@ -12,6 +13,7 @@ class LeaveMonthlyBalance {
   const LeaveMonthlyBalance({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.leaveType,
     required this.periodYear,
     required this.periodMonth,
@@ -24,6 +26,7 @@ class LeaveMonthlyBalance {
   Map<String, dynamic> toMap() => {
         if (id != 0) 'id': id,
         'employee_id': employeeId,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
         'leave_type': leaveType,
         'period_year': periodYear,
         'period_month': periodMonth,
@@ -43,6 +46,7 @@ class LeaveMonthlyBalance {
     return LeaveMonthlyBalance(
       id: map['id'] as int? ?? 0,
       employeeId: map['employee_id'] as int? ?? 0,
+      employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
       leaveType: map['leave_type'] as String? ?? '',
       periodYear: map['period_year'] as int? ?? DateTime.now().year,
       periodMonth: map['period_month'] as int? ?? DateTime.now().month,
@@ -56,6 +60,7 @@ class LeaveMonthlyBalance {
   LeaveMonthlyBalance copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
     String? leaveType,
     int? periodYear,
     int? periodMonth,
@@ -69,6 +74,7 @@ class LeaveMonthlyBalance {
     return LeaveMonthlyBalance(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       leaveType: leaveType ?? this.leaveType,
       periodYear: periodYear ?? this.periodYear,
       periodMonth: periodMonth ?? this.periodMonth,

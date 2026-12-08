@@ -336,6 +336,9 @@ class _CreateLoanPageState extends ConsumerState<CreateLoanPage> {
     }
 
     final empId = widget.loan?.employeeId ?? _selectedEmployee!.id;
+    final empUuid = (widget.loan?.employeeUuid.isNotEmpty == true)
+        ? widget.loan!.employeeUuid
+        : (_selectedEmployee?.employeeUuid ?? '');
     final empName = widget.loan?.employeeName ?? _selectedEmployee!.fullName;
     final empCustomId = widget.loan?.employeeCustomId ?? _employeeId;
     final dept = widget.loan?.department ?? _department;
@@ -345,6 +348,7 @@ class _CreateLoanPageState extends ConsumerState<CreateLoanPage> {
       id: widget.loan?.id ?? 0,
       loanId: _loanIdController.text,
       employeeId: empId,
+      employeeUuid: empUuid,
       employeeName: empName,
       employeeCustomId: empCustomId,
       department: dept,

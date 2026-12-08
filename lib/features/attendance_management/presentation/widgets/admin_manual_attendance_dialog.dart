@@ -29,6 +29,7 @@ class AdminManualAttendanceDialog extends ConsumerStatefulWidget {
 class _AdminManualAttendanceDialogState extends ConsumerState<AdminManualAttendanceDialog> {
   final _formKey = GlobalKey<FormState>();
   int? _selectedEmployeeId;
+  String _selectedEmployeeUuid = '';
   String _selectedEmployeeCode = '';
   String _selectedEmployeeName = '';
   late TextEditingController _dateController;
@@ -43,6 +44,7 @@ class _AdminManualAttendanceDialogState extends ConsumerState<AdminManualAttenda
     super.initState();
     final rec = widget.existingRecord;
     _selectedEmployeeId = rec?.employeeId ?? widget.initialEmployeeId;
+    _selectedEmployeeUuid = rec?.employeeUuid ?? '';
     _selectedEmployeeCode = rec?.employeeCode ?? '';
     _selectedEmployeeName = rec?.employeeName ?? '';
     _dateController = TextEditingController(
@@ -102,6 +104,7 @@ class _AdminManualAttendanceDialogState extends ConsumerState<AdminManualAttenda
       final record = AttendanceRecord(
         id: widget.existingRecord?.id ?? 0,
         employeeId: _selectedEmployeeId!,
+        employeeUuid: _selectedEmployeeUuid,
         employeeCode: _selectedEmployeeCode,
         employeeName: _selectedEmployeeName,
         date: _dateController.text.trim(),
@@ -234,12 +237,18 @@ class _AdminManualAttendanceDialogState extends ConsumerState<AdminManualAttenda
                       if (match.isNotEmpty) {
                         _selectedEmployeeName = match.first.fullName;
                         _selectedEmployeeId = match.first.id;
+                        if (_selectedEmployeeUuid.isEmpty) {
+                          _selectedEmployeeUuid = match.first.employeeUuid;
+                        }
                       }
                     } else if (_selectedEmployeeId != null && _selectedEmployeeName.isEmpty) {
                       final match = employees.where((e) => e.id == _selectedEmployeeId).toList();
                       if (match.isNotEmpty) {
                         _selectedEmployeeName = match.first.fullName;
                         _selectedEmployeeCode = match.first.employeeId;
+                        if (_selectedEmployeeUuid.isEmpty) {
+                          _selectedEmployeeUuid = match.first.employeeUuid;
+                        }
                       }
                     }
                     final validSelectedId =
@@ -266,6 +275,7 @@ class _AdminManualAttendanceDialogState extends ConsumerState<AdminManualAttenda
                           setState(() {
                             _selectedEmployeeId = val;
                             final match = employees.firstWhere((e) => e.id == val);
+                            _selectedEmployeeUuid = match.employeeUuid;
                             _selectedEmployeeName = match.fullName;
                             _selectedEmployeeCode = match.employeeId;
                           });

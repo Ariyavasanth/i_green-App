@@ -47,6 +47,7 @@ class FirebaseNotificationRepository implements NotificationRepository {
   Stream<List<AppNotification>> watchNotificationsForUser({
     required Employee currentEmployee,
   }) {
+    final empUuid = currentEmployee.employeeUuid.trim();
     final empIdStr = currentEmployee.id.toString();
     final empCodeStr = currentEmployee.employeeId.trim();
 
@@ -60,12 +61,16 @@ class FirebaseNotificationRepository implements NotificationRepository {
         if (n.createdAt.isBefore(cutoff)) return false;
 
         // Hide notifications already seen (read) or dismissed by this user
-        if (empIdStr.isNotEmpty &&
-            (n.isReadBy(empIdStr) || n.isDismissedBy(empIdStr))) {
+        if (empUuid.isNotEmpty &&
+            (n.isReadBy(empUuid) || n.isDismissedBy(empUuid))) {
           return false;
         }
         if (empCodeStr.isNotEmpty &&
             (n.isReadBy(empCodeStr) || n.isDismissedBy(empCodeStr))) {
+          return false;
+        }
+        if (empIdStr.isNotEmpty &&
+            (n.isReadBy(empIdStr) || n.isDismissedBy(empIdStr))) {
           return false;
         }
 
@@ -177,6 +182,7 @@ class FirebaseNotificationRepository implements NotificationRepository {
       await _fcmTokensRef.doc(docId).set({
         'token': cleanToken,
         'employee_id': employee.id,
+        if (employee.employeeUuid.isNotEmpty) 'employee_uuid': employee.employeeUuid,
         'employee_code': employee.employeeId,
         'email': employee.emailAddress.trim().toLowerCase(),
         'employee_name': employee.fullName,

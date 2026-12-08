@@ -8,10 +8,16 @@ import 'leave_overlap_validator.dart';
 import '../../payroll/domain/payroll.dart';
 
 abstract class LeaveRepository {
-  Future<List<LeaveRequest>> getLeaveRequests(int employeeId);
+  Future<List<LeaveRequest>> getLeaveRequests(
+    int employeeId, {
+    String? employeeUuid,
+    String? employeeCode,
+  });
   Future<List<LeaveRequest>> getAllLeaveRequests();
   Future<LeaveOverlapResult> checkLeaveOverlap({
     required int employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     required String fromDate,
     required String toDate,
     required bool isHalfDay,
@@ -32,8 +38,17 @@ abstract class LeaveRepository {
   Future<void> denyLeaveRequest(int id, String adminName, {String? reason, LeaveRequest? fallbackRequest});
   Future<void> cancelLeaveRequest(int id, String employeeName);
   Future<List<LeaveRequest>> getLeaveRequestsForCalendar();
-  Future<List<LeaveBalance>> getLeaveBalances(int employeeId);
-  Future<LeaveBalance> getLeaveBalance(int employeeId, String leaveType);
+  Future<List<LeaveBalance>> getLeaveBalances(
+    int employeeId, {
+    String? employeeUuid,
+    String? employeeCode,
+  });
+  Future<LeaveBalance> getLeaveBalance(
+    int employeeId,
+    String leaveType, {
+    String? employeeUuid,
+    String? employeeCode,
+  });
   Future<List<LeaveType>> getLeaveTypes();
   Future<void> addLeaveType(LeaveType leaveType);
   Future<void> updateLeaveType(LeaveType leaveType);
@@ -46,13 +61,20 @@ abstract class LeaveRepository {
     int employeeId,
     int year,
     int month, {
+    String? employeeUuid,
+    String? employeeCode,
     int workingDays = 30,
     DateTime? startDate,
     DateTime? endDateExclusive,
     PayrollSettings? settings,
   });
   Future<List<Map<String, dynamic>>> getAuditLogs(int leaveRequestId);
-  Future<PermissionAllowance> getPermissionAllowance(int employeeId, DateTime month);
+  Future<PermissionAllowance> getPermissionAllowance(
+    int employeeId,
+    DateTime month, {
+    String? employeeUuid,
+    String? employeeCode,
+  });
   Future<List<String>> getHolidays();
   Future<List<Holiday>> getHolidayList();
   Future<void> addHoliday(Holiday holiday);

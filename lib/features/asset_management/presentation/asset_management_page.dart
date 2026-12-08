@@ -712,6 +712,7 @@ class _AssetManagementPageState extends ConsumerState<AssetManagementPage> {
                             final isMaint = item.selectedStatus == 'Maintenance';
                             toUpdate = assignmentToEdit.copyWith(
                               employeeId: selectedEmployee!.id,
+                              employeeUuid: selectedEmployee!.employeeUuid,
                               employeeName: selectedEmployee!.fullName,
                               employeeCode: selectedEmployee!.employeeId,
                               assetTypeId: item.selectedAssetType!.id,
@@ -733,6 +734,7 @@ class _AssetManagementPageState extends ConsumerState<AssetManagementPage> {
                                 return AssetAssignment(
                                   id: 0,
                                   employeeId: selectedEmployee!.id,
+                                  employeeUuid: selectedEmployee!.employeeUuid,
                                   employeeName: selectedEmployee!.fullName,
                                   employeeCode: selectedEmployee!.employeeId,
                                   assetTypeId: extraItem.selectedAssetType!.id,
@@ -755,6 +757,7 @@ class _AssetManagementPageState extends ConsumerState<AssetManagementPage> {
                               return AssetAssignment(
                                 id: 0,
                                 employeeId: selectedEmployee!.id,
+                                employeeUuid: selectedEmployee!.employeeUuid,
                                 employeeName: selectedEmployee!.fullName,
                                 employeeCode: selectedEmployee!.employeeId,
                                 assetTypeId: item.selectedAssetType!.id,

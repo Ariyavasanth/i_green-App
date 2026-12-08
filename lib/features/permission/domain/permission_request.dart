@@ -3,6 +3,7 @@ import 'permission_enums.dart';
 class PermissionRequest {
   final int? id;
   final int employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String employeeCode;
   final String department;
@@ -27,6 +28,7 @@ class PermissionRequest {
   const PermissionRequest({
     this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     required this.employeeCode,
     required this.department,
@@ -52,6 +54,7 @@ class PermissionRequest {
   PermissionRequest copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? employeeCode,
     String? department,
@@ -76,6 +79,7 @@ class PermissionRequest {
     return PermissionRequest(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       employeeCode: employeeCode ?? this.employeeCode,
       department: department ?? this.department,
@@ -103,6 +107,7 @@ class PermissionRequest {
     return {
       if (id != null) 'id': id,
       'employee_id': employeeId,
+      if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
       'employee_name': employeeName,
       'employee_code': employeeCode,
       'department': department,
@@ -166,6 +171,7 @@ class PermissionRequest {
     return PermissionRequest(
       id: map['id'] as int?,
       employeeId: _parseEmployeeId(map['employee_id']),
+      employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
       employeeName: map['employee_name'] as String? ?? '',
       employeeCode: map['employee_code'] as String? ?? '',
       department: map['department'] as String? ?? '',

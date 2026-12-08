@@ -1,6 +1,7 @@
 class LeaveBalance {
   final int id;
   final int employeeId;
+  final String employeeUuid;
   final String leaveType;
   final double allowedLeaves;
   final double usedLeaves;
@@ -11,6 +12,7 @@ class LeaveBalance {
   const LeaveBalance({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.leaveType,
     required this.allowedLeaves,
     required this.usedLeaves,
@@ -22,6 +24,7 @@ class LeaveBalance {
   Map<String, dynamic> toMap() => {
         if (id != 0) 'id': id,
         'employee_id': employeeId,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
         'leave_type': leaveType,
         'allowed_leaves': allowedLeaves,
         'used_leaves': usedLeaves,
@@ -33,6 +36,7 @@ class LeaveBalance {
   factory LeaveBalance.fromMap(Map<String, dynamic> map) => LeaveBalance(
         id: map['id'] as int? ?? 0,
         employeeId: map['employee_id'] as int? ?? 0,
+        employeeUuid: map['employee_uuid']?.toString().trim() ?? '',
         leaveType: map['leave_type'] as String? ?? '',
         allowedLeaves: (map['allowed_leaves'] as num?)?.toDouble() ?? 0.0,
         usedLeaves: (map['used_leaves'] as num?)?.toDouble() ?? 0.0,
@@ -44,6 +48,7 @@ class LeaveBalance {
   LeaveBalance copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
     String? leaveType,
     double? allowedLeaves,
     double? usedLeaves,
@@ -54,6 +59,7 @@ class LeaveBalance {
       LeaveBalance(
         id: id ?? this.id,
         employeeId: employeeId ?? this.employeeId,
+        employeeUuid: employeeUuid ?? this.employeeUuid,
         leaveType: leaveType ?? this.leaveType,
         allowedLeaves: allowedLeaves ?? this.allowedLeaves,
         usedLeaves: usedLeaves ?? this.usedLeaves,

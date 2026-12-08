@@ -23,16 +23,81 @@ class FirebaseSiteVisitAttendanceRepository implements SiteVisitAttendanceReposi
 
   CollectionReference<Map<String, dynamic>> get _visitsRef => _firestore.collection('site_visit_records');
 
+  Future<({String uuid, String code})> _resolveEmployeeIdentity({
+    required int employeeId,
+    String employeeUuid = '',
+    String employeeCode = '',
+  }) async {
+    var uuid = employeeUuid.trim();
+    var code = employeeCode.trim().toUpperCase();
+    if (uuid.isNotEmpty) return (uuid: uuid, code: code);
+    try {
+      QuerySnapshot<Map<String, dynamic>> snap;
+      if (code.isNotEmpty) {
+        snap = await _firestore
+            .collection('employees')
+            .where('employee_code', isEqualTo: code)
+            .limit(1)
+            .get();
+      } else if (employeeId != 0) {
+        snap = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: employeeId)
+            .limit(1)
+            .get();
+      } else {
+        return (uuid: '', code: code);
+      }
+      if (snap.docs.isNotEmpty) {
+        final d = snap.docs.first.data();
+        uuid = (d['employee_uuid'] ?? '').toString().trim();
+        if (code.isEmpty) {
+          code = (d['employee_code'] ?? d['employee_id'] ?? '').toString().trim().toUpperCase();
+        }
+      }
+    } catch (_) {}
+    return (uuid: uuid, code: code);
+  }
+
   @override
   Future<List<SiteVisitRecord>> getVisitsForEmployee({
     required int employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     required String visitDate,
   }) async {
-    final snap = await _visitsRef
+    final targetUuid = employeeUuid?.trim() ?? '';
+    final targetCode = employeeCode?.trim().toUpperCase() ?? '';
+    final docsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+
+    if (targetUuid.isNotEmpty) {
+      final uuidSnap = await _visitsRef
+          .where('employee_uuid', isEqualTo: targetUuid)
+          .where('visit_date', isEqualTo: visitDate)
+          .get();
+      for (final d in uuidSnap.docs) {
+        docsById[d.id] = d;
+      }
+    }
+
+    final idSnap = await _visitsRef
         .where('employee_id', isEqualTo: employeeId)
         .where('visit_date', isEqualTo: visitDate)
         .get();
-    final visits = snap.docs
+    for (final d in idSnap.docs) {
+      final data = d.data();
+      final docUuid = (data['employee_uuid'] ?? '').toString().trim();
+      final docCode = (data['employee_code'] ?? '').toString().trim().toUpperCase();
+      if (targetUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != targetUuid) {
+        continue;
+      }
+      if (targetCode.isNotEmpty && docCode.isNotEmpty && docCode != targetCode) {
+        continue;
+      }
+      docsById.putIfAbsent(d.id, () => d);
+    }
+
+    final visits = docsById.values
         .map((doc) => SiteVisitRecord.fromMap({...doc.data(), 'id': _docIdToInt(doc.id)}))
         .toList();
     visits.sort((a, b) => a.visitTime.compareTo(b.visitTime));
@@ -69,20 +134,31 @@ class FirebaseSiteVisitAttendanceRepository implements SiteVisitAttendanceReposi
 
   @override
   Future<void> saveVisit(SiteVisitRecord record) async {
-    final data = record.toMap();
-    if (record.id == 0) {
+    final identity = await _resolveEmployeeIdentity(
+      employeeId: record.employeeId,
+      employeeUuid: record.employeeUuid,
+      employeeCode: record.employeeCode,
+    );
+    final enriched = record.copyWith(
+      employeeUuid: identity.uuid.isNotEmpty ? identity.uuid : record.employeeUuid,
+      employeeCode: identity.code.isNotEmpty ? identity.code : record.employeeCode,
+    );
+    final data = enriched.toMap();
+    if (enriched.id == 0) {
       final docRef = _visitsRef.doc();
       final intId = _docIdToInt(docRef.id);
       data['id'] = intId;
       await docRef.set(data);
       return;
     }
-    await _visitsRef.doc(record.id.toString()).set(data, SetOptions(merge: true));
+    await _visitsRef.doc(enriched.id.toString()).set(data, SetOptions(merge: true));
   }
 
   @override
   Future<void> saveDayCheckout({
     required int employeeId,
+    String employeeUuid = '',
+    String employeeCode = '',
     required String employeeName,
     required String visitDate,
     required String visitTime,
@@ -90,14 +166,45 @@ class FirebaseSiteVisitAttendanceRepository implements SiteVisitAttendanceReposi
     required double longitude,
     String notes = '',
   }) async {
+    final identity = await _resolveEmployeeIdentity(
+      employeeId: employeeId,
+      employeeUuid: employeeUuid,
+      employeeCode: employeeCode,
+    );
+    final resolvedUuid = identity.uuid;
+    final resolvedCode = identity.code;
+
     // Prevent duplicate Day Checkout entries on the same day
+    if (resolvedUuid.isNotEmpty) {
+      final existingByUuid = await _visitsRef
+          .where('employee_uuid', isEqualTo: resolvedUuid)
+          .where('visit_date', isEqualTo: visitDate)
+          .where('site_name', isEqualTo: 'Day Checkout')
+          .limit(1)
+          .get();
+      if (existingByUuid.docs.isNotEmpty) {
+        return;
+      }
+    }
+
     final existing = await _visitsRef
         .where('employee_id', isEqualTo: employeeId)
         .where('visit_date', isEqualTo: visitDate)
         .where('site_name', isEqualTo: 'Day Checkout')
-        .limit(1)
         .get();
-    if (existing.docs.isNotEmpty) {
+    final hasSameEmployee = existing.docs.any((d) {
+      final data = d.data();
+      final docUuid = (data['employee_uuid'] ?? '').toString().trim();
+      final docCode = (data['employee_code'] ?? '').toString().trim().toUpperCase();
+      if (resolvedUuid.isNotEmpty && docUuid.isNotEmpty) {
+        return docUuid == resolvedUuid;
+      }
+      if (resolvedCode.isNotEmpty && docCode.isNotEmpty) {
+        return docCode == resolvedCode;
+      }
+      return true;
+    });
+    if (hasSameEmployee) {
       return;
     }
 
@@ -105,6 +212,8 @@ class FirebaseSiteVisitAttendanceRepository implements SiteVisitAttendanceReposi
       SiteVisitRecord(
         id: 0,
         employeeId: employeeId,
+        employeeUuid: resolvedUuid,
+        employeeCode: resolvedCode,
         employeeName: employeeName,
         siteName: 'Day Checkout',
         visitDate: visitDate,

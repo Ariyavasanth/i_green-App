@@ -14,19 +14,62 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
   CollectionReference<Map<String, dynamic>> get _collection =>
       _firestore.collection('on_duty_assignments');
 
+  Future<String> _resolveEmployeeUuid({
+    required int employeeId,
+    String employeeUuid = '',
+    String? employeeCode,
+  }) async {
+    final existing = employeeUuid.trim();
+    if (existing.isNotEmpty) return existing;
+    try {
+      final code = (employeeCode ?? '').trim().toUpperCase();
+      if (code.isNotEmpty) {
+        final s = await _firestore
+            .collection('employees')
+            .where('employee_code', isEqualTo: code)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+      if (employeeId != 0) {
+        final s = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: employeeId)
+            .limit(1)
+            .get();
+        if (s.docs.isNotEmpty) {
+          return (s.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
   @override
   Future<List<OnDutyAssignment>> getAssignmentsForEmployee({
     required int employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? date,
   }) async {
     try {
+      final targetUuid = (employeeUuid ?? '').trim();
+      final targetCode = (employeeCode ?? '').trim().toUpperCase();
       final snapshot = await _collection.get();
       final items = snapshot.docs
           .map((doc) => OnDutyAssignment.fromMap({...doc.data(), 'id': int.tryParse(doc.id) ?? doc.data()['id'] ?? 0}))
           .where((item) {
-            final matchesEmp = item.employeeId == employeeId || employeeId == 0;
             final matchesDate = date == null || date.isEmpty || item.date == date;
-            return matchesEmp && matchesDate;
+            if (!matchesDate) return false;
+            if (targetUuid.isNotEmpty && item.employeeUuid.isNotEmpty) {
+              return item.employeeUuid == targetUuid;
+            }
+            if (targetCode.isNotEmpty && (item.employeeCode ?? '').trim().isNotEmpty) {
+              return item.employeeCode!.trim().toUpperCase() == targetCode;
+            }
+            return item.employeeId == employeeId || employeeId == 0;
           })
           .toList();
       items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -41,6 +84,7 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
     String? date,
     String? statusFilter,
     int? employeeId,
+    String? employeeUuid,
     String? employeeUid,
     String? employeeCode,
     String? organizationId,
@@ -64,7 +108,18 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
         }).toList();
       }
 
-      if (employeeUid != null && employeeUid.isNotEmpty) {
+      final targetUuid = (employeeUuid ?? '').trim();
+      if (targetUuid.isNotEmpty) {
+        items = items.where((item) {
+          if (item.employeeUuid.isNotEmpty) {
+            return item.employeeUuid == targetUuid;
+          }
+          if (employeeCode != null && employeeCode.isNotEmpty && item.employeeCode != null && item.employeeCode!.isNotEmpty) {
+            return item.employeeCode!.trim().toUpperCase() == employeeCode.trim().toUpperCase();
+          }
+          return employeeId != null && employeeId != 0 ? item.employeeId == employeeId : true;
+        }).toList();
+      } else if (employeeUid != null && employeeUid.isNotEmpty) {
         items = items.where((item) {
           if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
             return item.employeeUid == employeeUid;
@@ -118,11 +173,13 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
   @override
   Future<OnDutyAssignment?> getActiveAssignmentForEmployee(
     int employeeId, {
+    String? employeeUuid,
     String? employeeUid,
     String? employeeCode,
     String? organizationId,
   }) async {
     try {
+      final targetUuid = (employeeUuid ?? '').trim();
       final snapshot = await _collection.get();
 
       final activeItems = snapshot.docs
@@ -132,6 +189,9 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
               if (item.organizationId != null && item.organizationId!.isNotEmpty && item.organizationId != organizationId) {
                 return false;
               }
+            }
+            if (targetUuid.isNotEmpty && item.employeeUuid.isNotEmpty) {
+              return item.employeeUuid == targetUuid && item.isOngoing;
             }
             if (employeeUid != null && employeeUid.isNotEmpty) {
               if (item.employeeUid != null && item.employeeUid!.isNotEmpty) {
@@ -198,8 +258,18 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
   @override
   Future<int> createAssignment(OnDutyAssignment assignment) async {
     try {
+      final resolvedUuid = await _resolveEmployeeUuid(
+        employeeId: assignment.employeeId,
+        employeeUuid: assignment.employeeUuid,
+        employeeCode: assignment.employeeCode,
+      );
       final int newId = DateTime.now().millisecondsSinceEpoch;
-      final data = assignment.copyWith(id: newId).toMap();
+      final data = assignment
+          .copyWith(
+            id: newId,
+            employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : assignment.employeeUuid,
+          )
+          .toMap();
       await _collection.doc(newId.toString()).set(data);
       return newId;
     } catch (_) {
@@ -210,10 +280,18 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
   @override
   Future<void> updateAssignment(OnDutyAssignment assignment) async {
     try {
-      final docData = assignment.toMap();
+      final resolvedUuid = await _resolveEmployeeUuid(
+        employeeId: assignment.employeeId,
+        employeeUuid: assignment.employeeUuid,
+        employeeCode: assignment.employeeCode,
+      );
+      final enriched = resolvedUuid.isNotEmpty && assignment.employeeUuid.isEmpty
+          ? assignment.copyWith(employeeUuid: resolvedUuid)
+          : assignment;
+      final docData = enriched.toMap();
 
-      if (assignment.id > 0) {
-        await _collection.doc(assignment.id.toString()).set(docData, SetOptions(merge: true));
+      if (enriched.id > 0) {
+        await _collection.doc(enriched.id.toString()).set(docData, SetOptions(merge: true));
         return;
       }
 
@@ -223,11 +301,11 @@ class FirebaseOnDutyRepository implements OnDutyRepository {
         final rawDocId = doc.id;
         final docIdNum = int.tryParse(rawDocId) ?? (data['id'] is int ? data['id'] : int.tryParse(data['id']?.toString() ?? '0') ?? 0);
 
-        final matchesId = assignment.id > 0 && (docIdNum == assignment.id || rawDocId == assignment.id.toString());
+        final matchesId = enriched.id > 0 && (docIdNum == enriched.id || rawDocId == enriched.id.toString());
 
         if (matchesId) {
-          final targetId = assignment.id > 0 ? assignment.id : (docIdNum > 0 ? docIdNum : assignment.id);
-          final mergedData = assignment.copyWith(id: targetId).toMap();
+          final targetId = enriched.id > 0 ? enriched.id : (docIdNum > 0 ? docIdNum : enriched.id);
+          final mergedData = enriched.copyWith(id: targetId).toMap();
           await doc.reference.set(mergedData, SetOptions(merge: true));
           break;
         }

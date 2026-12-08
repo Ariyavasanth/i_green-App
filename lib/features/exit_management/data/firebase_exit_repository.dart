@@ -41,17 +41,70 @@ class FirebaseExitRepository implements ExitRepository {
     }
   }
 
-  @override
-  Future<ExitRequest?> getExitRequestByEmployeeId(String employeeId) async {
+  Future<String> _resolveEmployeeUuid({
+    String employeeId = '',
+    String employeeUuid = '',
+  }) async {
+    final existing = employeeUuid.trim();
+    if (existing.isNotEmpty) return existing;
+    final clean = employeeId.trim();
+    if (clean.isEmpty) return '';
     try {
+      final byCode = await _firestore
+          .collection('employees')
+          .where('employee_code', isEqualTo: clean.toUpperCase())
+          .limit(1)
+          .get();
+      if (byCode.docs.isNotEmpty) {
+        return (byCode.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+      }
+      final numId = int.tryParse(clean);
+      if (numId != null && numId > 0) {
+        final byId = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: numId)
+            .limit(1)
+            .get();
+        if (byId.docs.isNotEmpty) {
+          return (byId.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  @override
+  Future<ExitRequest?> getExitRequestByEmployeeId(
+    String employeeId, {
+    String? employeeUuid,
+  }) async {
+    try {
+      final cleanUuid = (employeeUuid ?? '').trim();
+      if (cleanUuid.isNotEmpty) {
+        final uuidSnap = await _requestsRef
+            .where('employee_uuid', isEqualTo: cleanUuid)
+            .limit(1)
+            .get();
+        if (uuidSnap.docs.isNotEmpty) {
+          final doc = uuidSnap.docs.first;
+          final map = Map<String, dynamic>.from(doc.data());
+          if (!map.containsKey('id') || map['id'] == null || map['id'] == 0) {
+            map['id'] = int.tryParse(doc.id) ?? (doc.id.hashCode & 0x7FFFFFFF);
+          }
+          return ExitRequest.fromMap(map);
+        }
+      }
+
       final cleanId = employeeId.trim();
       final snap = await _requestsRef
           .where('employee_id', isEqualTo: cleanId)
-          .limit(1)
           .get();
-      if (snap.docs.isNotEmpty) {
-        final doc = snap.docs.first;
+      for (final doc in snap.docs) {
         final map = Map<String, dynamic>.from(doc.data());
+        final docUuid = (map['employee_uuid'] ?? '').toString().trim();
+        if (cleanUuid.isNotEmpty && docUuid.isNotEmpty && docUuid != cleanUuid) {
+          continue;
+        }
         if (!map.containsKey('id') || map['id'] == null || map['id'] == 0) {
           map['id'] = int.tryParse(doc.id) ?? (doc.id.hashCode & 0x7FFFFFFF);
         }
@@ -92,7 +145,14 @@ class FirebaseExitRepository implements ExitRepository {
           ? request.id!
           : (DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF);
 
-      final updated = request.copyWith(id: id);
+      final resolvedUuid = await _resolveEmployeeUuid(
+        employeeId: request.employeeId,
+        employeeUuid: request.employeeUuid,
+      );
+      final updated = request.copyWith(
+        id: id,
+        employeeUuid: resolvedUuid.isNotEmpty ? resolvedUuid : request.employeeUuid,
+      );
       await _requestsRef.doc('$id').set({
         ...updated.toMap(),
         'id': id,

@@ -2,6 +2,7 @@ class AssetAssignment {
   const AssetAssignment({
     required this.id,
     required this.employeeId,
+    this.employeeUuid = '',
     required this.employeeName,
     this.employeeCode = '',
     required this.assetTypeId,
@@ -22,6 +23,7 @@ class AssetAssignment {
 
   final int id;
   final int employeeId;
+  final String employeeUuid;
   final String employeeName;
   final String employeeCode;
   final int assetTypeId;
@@ -42,6 +44,7 @@ class AssetAssignment {
   AssetAssignment copyWith({
     int? id,
     int? employeeId,
+    String? employeeUuid,
     String? employeeName,
     String? employeeCode,
     int? assetTypeId,
@@ -62,6 +65,7 @@ class AssetAssignment {
     return AssetAssignment(
       id: id ?? this.id,
       employeeId: employeeId ?? this.employeeId,
+      employeeUuid: employeeUuid ?? this.employeeUuid,
       employeeName: employeeName ?? this.employeeName,
       employeeCode: employeeCode ?? this.employeeCode,
       assetTypeId: assetTypeId ?? this.assetTypeId,
@@ -84,6 +88,7 @@ class AssetAssignment {
   Map<String, dynamic> toMap() => {
         'id': id,
         'employee_id': employeeId,
+        if (employeeUuid.isNotEmpty) 'employee_uuid': employeeUuid,
         'employee_name': employeeName,
         'employee_code': employeeCode,
         'asset_type_id': assetTypeId,
@@ -132,6 +137,7 @@ class AssetAssignment {
     return AssetAssignment(
       id: idVal,
       employeeId: empIdVal,
+      employeeUuid: (map['employee_uuid'] ?? '').toString().trim(),
       employeeName: (map['employee_name'] as String?) ?? '',
       employeeCode: (map['employee_code'] as String?) ?? '',
       assetTypeId: assetTypeIdVal,

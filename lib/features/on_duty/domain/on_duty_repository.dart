@@ -3,6 +3,8 @@ import 'on_duty_assignment.dart';
 abstract class OnDutyRepository {
   Future<List<OnDutyAssignment>> getAssignmentsForEmployee({
     required int employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? date,
   });
 
@@ -10,6 +12,7 @@ abstract class OnDutyRepository {
     String? date,
     String? statusFilter,
     int? employeeId,
+    String? employeeUuid,
     String? employeeUid,
     String? employeeCode,
     String? organizationId,
@@ -17,6 +20,7 @@ abstract class OnDutyRepository {
 
   Future<OnDutyAssignment?> getActiveAssignmentForEmployee(
     int employeeId, {
+    String? employeeUuid,
     String? employeeUid,
     String? employeeCode,
     String? organizationId,

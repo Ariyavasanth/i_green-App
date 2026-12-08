@@ -20,18 +20,50 @@ class FirebaseTaskRepository implements TaskRepository {
   CollectionReference<Map<String, dynamic>>? get _tasksRef =>
       _firestore?.collection('tasks');
 
+  Future<String> _resolveEmployeeUuid(String empRef) async {
+    final clean = empRef.trim();
+    if (clean.isEmpty || _firestore == null) return '';
+    try {
+      final upper = clean.toUpperCase();
+      final byCode = await _firestore
+          .collection('employees')
+          .where('employee_code', isEqualTo: upper)
+          .limit(1)
+          .get();
+      if (byCode.docs.isNotEmpty) {
+        return (byCode.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+      }
+      final numId = int.tryParse(clean);
+      if (numId != null && numId > 0) {
+        final byId = await _firestore
+            .collection('employees')
+            .where('id', isEqualTo: numId)
+            .limit(1)
+            .get();
+        if (byId.docs.isNotEmpty) {
+          return (byId.docs.first.data()['employee_uuid'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
   @override
   Future<List<TaskItem>> getTasks({
     String? assignedTo,
+    String? assignedToUuid,
     String? projectOrOfficeCode,
     String? status,
   }) async {
     final List<TaskItem> result = [];
+    final targetUuid = (assignedToUuid ?? '').trim();
     try {
       if (_tasksRef != null) {
         Query<Map<String, dynamic>> query = _tasksRef!;
 
-        if (assignedTo != null && assignedTo.isNotEmpty && assignedTo != 'All') {
+        if (targetUuid.isNotEmpty) {
+          query = query.where('assigned_to_uuid', isEqualTo: targetUuid);
+        } else if (assignedTo != null && assignedTo.isNotEmpty && assignedTo != 'All') {
           query = query.where('assigned_to', isEqualTo: assignedTo);
         }
         if (projectOrOfficeCode != null && projectOrOfficeCode.isNotEmpty && projectOrOfficeCode != 'All') {
@@ -44,11 +76,31 @@ class FirebaseTaskRepository implements TaskRepository {
         final snapshot = await query.get();
         final firestoreTasks = snapshot.docs.map((doc) => TaskItem.fromMap(doc.data())).toList();
         result.addAll(firestoreTasks);
+
+        // Dual-read fallback for historical tasks lacking assigned_to_uuid
+        if (targetUuid.isNotEmpty && assignedTo != null && assignedTo.isNotEmpty && assignedTo != 'All') {
+          Query<Map<String, dynamic>> legacyQ = _tasksRef!.where('assigned_to', isEqualTo: assignedTo);
+          if (projectOrOfficeCode != null && projectOrOfficeCode.isNotEmpty && projectOrOfficeCode != 'All') {
+            legacyQ = legacyQ.where('project_or_office_code', isEqualTo: projectOrOfficeCode);
+          }
+          if (status != null && status.isNotEmpty && status != 'All') {
+            legacyQ = legacyQ.where('status', isEqualTo: status);
+          }
+          final legacySnap = await legacyQ.get();
+          for (final doc in legacySnap.docs) {
+            final t = TaskItem.fromMap(doc.data());
+            if ((t.assignedToUuid.isEmpty || t.assignedToUuid == targetUuid) &&
+                !result.any((existing) => existing.id == t.id)) {
+              result.add(t);
+            }
+          }
+        }
       }
     } catch (_) {}
 
     final fallbackFiltered = _filterFallback(
       assignedTo: assignedTo,
+      assignedToUuid: targetUuid,
       projectOrOfficeCode: projectOrOfficeCode,
       status: status,
     );
@@ -65,11 +117,15 @@ class FirebaseTaskRepository implements TaskRepository {
 
   List<TaskItem> _filterFallback({
     String? assignedTo,
+    String? assignedToUuid,
     String? projectOrOfficeCode,
     String? status,
   }) {
+    final targetUuid = (assignedToUuid ?? '').trim();
     return _fallbackTasks.where((t) {
-      if (assignedTo != null && assignedTo.isNotEmpty && assignedTo != 'All' && t.assignedTo != assignedTo) {
+      if (targetUuid.isNotEmpty && t.assignedToUuid.isNotEmpty) {
+        if (t.assignedToUuid != targetUuid) return false;
+      } else if (assignedTo != null && assignedTo.isNotEmpty && assignedTo != 'All' && t.assignedTo != assignedTo) {
         return false;
       }
       if (projectOrOfficeCode != null &&
@@ -106,27 +162,39 @@ class FirebaseTaskRepository implements TaskRepository {
 
   @override
   Future<void> createTask(TaskItem task) async {
+    final resolvedToUuid = task.assignedToUuid.isNotEmpty
+        ? task.assignedToUuid
+        : await _resolveEmployeeUuid(task.assignedTo);
+    final enriched = resolvedToUuid.isNotEmpty && task.assignedToUuid.isEmpty
+        ? task.copyWith(assignedToUuid: resolvedToUuid)
+        : task;
     try {
       if (_tasksRef != null) {
-        await _tasksRef!.doc(task.id).set(task.toMap());
+        await _tasksRef!.doc(enriched.id).set(enriched.toMap());
       }
     } catch (_) {}
-    _fallbackTasks.removeWhere((t) => t.id == task.id);
-    _fallbackTasks.insert(0, task);
+    _fallbackTasks.removeWhere((t) => t.id == enriched.id);
+    _fallbackTasks.insert(0, enriched);
   }
 
   @override
   Future<void> updateTask(TaskItem task) async {
+    final resolvedToUuid = task.assignedToUuid.isNotEmpty
+        ? task.assignedToUuid
+        : await _resolveEmployeeUuid(task.assignedTo);
+    final enriched = resolvedToUuid.isNotEmpty && task.assignedToUuid.isEmpty
+        ? task.copyWith(assignedToUuid: resolvedToUuid)
+        : task;
     try {
       if (_tasksRef != null) {
-        await _tasksRef!.doc(task.id).update(task.toMap());
+        await _tasksRef!.doc(enriched.id).update(enriched.toMap());
       }
     } catch (_) {}
-    final index = _fallbackTasks.indexWhere((t) => t.id == task.id);
+    final index = _fallbackTasks.indexWhere((t) => t.id == enriched.id);
     if (index >= 0) {
-      _fallbackTasks[index] = task;
+      _fallbackTasks[index] = enriched;
     } else {
-      _fallbackTasks.insert(0, task);
+      _fallbackTasks.insert(0, enriched);
     }
   }
 
@@ -141,8 +209,14 @@ class FirebaseTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<Map<String, double>> getHoursByProject({String? assignedTo}) async {
-    final tasks = await getTasks(assignedTo: assignedTo);
+  Future<Map<String, double>> getHoursByProject({
+    String? assignedTo,
+    String? assignedToUuid,
+  }) async {
+    final tasks = await getTasks(
+      assignedTo: assignedTo,
+      assignedToUuid: assignedToUuid,
+    );
     final Map<String, double> result = {};
     for (final task in tasks) {
       final code = task.projectOrOfficeCode;

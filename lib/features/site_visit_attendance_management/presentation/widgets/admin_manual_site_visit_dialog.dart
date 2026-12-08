@@ -30,6 +30,8 @@ class AdminManualSiteVisitDialog extends ConsumerStatefulWidget {
 class _AdminManualSiteVisitDialogState extends ConsumerState<AdminManualSiteVisitDialog> {
   final _formKey = GlobalKey<FormState>();
   int? _selectedEmployeeId;
+  String _selectedEmployeeUuid = '';
+  String _selectedEmployeeCode = '';
   String _selectedEmployeeName = '';
   late TextEditingController _dateController;
   late TextEditingController _timeController;
@@ -45,6 +47,8 @@ class _AdminManualSiteVisitDialogState extends ConsumerState<AdminManualSiteVisi
     super.initState();
     final visit = widget.existingVisit;
     _selectedEmployeeId = visit?.employeeId ?? widget.initialEmployeeId;
+    _selectedEmployeeUuid = visit?.employeeUuid ?? '';
+    _selectedEmployeeCode = visit?.employeeCode ?? '';
     _selectedEmployeeName = visit?.employeeName ?? '';
     _dateController = TextEditingController(
       text: visit?.visitDate ?? widget.initialDate ?? DateFormat('dd-MM-yyyy').format(DateTime.now()),
@@ -86,6 +90,8 @@ class _AdminManualSiteVisitDialogState extends ConsumerState<AdminManualSiteVisi
       final record = SiteVisitRecord(
         id: widget.existingVisit?.id ?? 0,
         employeeId: _selectedEmployeeId!,
+        employeeUuid: _selectedEmployeeUuid,
+        employeeCode: _selectedEmployeeCode,
         employeeName: _selectedEmployeeName,
         siteName: _siteNameController.text.trim(),
         visitDate: _dateController.text.trim(),
@@ -175,9 +181,13 @@ class _AdminManualSiteVisitDialogState extends ConsumerState<AdminManualSiteVisi
                   data: (allEmployees) {
                     final employees = allEmployees.isNotEmpty ? allEmployees : <Employee>[];
 
-                    if (_selectedEmployeeId != null && _selectedEmployeeName.isEmpty) {
+                    if (_selectedEmployeeId != null) {
                       final match = employees.where((e) => e.id == _selectedEmployeeId).firstOrNull;
-                      if (match != null) _selectedEmployeeName = match.name;
+                      if (match != null) {
+                        if (_selectedEmployeeName.isEmpty) _selectedEmployeeName = match.name;
+                        if (_selectedEmployeeUuid.isEmpty) _selectedEmployeeUuid = match.employeeUuid;
+                        if (_selectedEmployeeCode.isEmpty) _selectedEmployeeCode = match.employeeId;
+                      }
                     }
                     final validSelectedId =
                         employees.any((e) => e.id == _selectedEmployeeId) ? _selectedEmployeeId : null;
@@ -209,6 +219,8 @@ class _AdminManualSiteVisitDialogState extends ConsumerState<AdminManualSiteVisi
                           final selected = employees.firstWhere((e) => e.id == val);
                           setState(() {
                             _selectedEmployeeId = val;
+                            _selectedEmployeeUuid = selected.employeeUuid;
+                            _selectedEmployeeCode = selected.employeeId;
                             _selectedEmployeeName = selected.name;
                           });
                         }

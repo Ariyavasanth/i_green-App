@@ -9,8 +9,17 @@ abstract class PermissionRepository {
   Future<void> updatePermissionPolicy(PermissionPolicy policy);
 
   // Employee Operations
-  Future<PermissionBalance> getPermissionBalance(int employeeId, DateTime date);
-  Future<List<PermissionRequest>> getEmployeeRequests(int employeeId);
+  Future<PermissionBalance> getPermissionBalance(
+    int employeeId,
+    DateTime date, {
+    String? employeeUuid,
+    String? employeeCode,
+  });
+  Future<List<PermissionRequest>> getEmployeeRequests(
+    int employeeId, {
+    String? employeeUuid,
+    String? employeeCode,
+  });
   Future<PermissionRequest?> getRequestById(int id);
   Future<void> submitRequest(PermissionRequest request);
   Future<void> submitEmergencyRequest(PermissionRequest request);
@@ -19,6 +28,8 @@ abstract class PermissionRepository {
   // Admin / Manager Operations
   Future<List<PermissionRequest>> getAllRequests({
     int? employeeId,
+    String? employeeUuid,
+    String? employeeCode,
     String? department,
     PermissionStatus? status,
     DateTime? startDate,

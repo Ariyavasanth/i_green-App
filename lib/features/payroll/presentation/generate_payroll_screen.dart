@@ -597,6 +597,8 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
     var record = PayrollRecord(
       id: 0,
       employeeId: employee.id,
+      employeeUuid: employee.employeeUuid,
+      employeeCode: employee.employeeId,
       employeeName: employee.fullName,
       month: month,
       presentDays: _presentDays,
@@ -666,8 +668,9 @@ class _GeneratePayrollScreenState extends ConsumerState<GeneratePayrollScreen> {
       if (_incentiveResult != null) {
         if (!hasExcelIncentiveOverride && _incentiveResult!.totalEarnedIncentive > 0) {
           final ledger = IncentivePayoutLedger(
-            id: 'ledger_${employee.id}_${month.replaceAll(' ', '_')}',
+            id: 'ledger_${employee.employeeUuid.isNotEmpty ? employee.employeeUuid : employee.id}_${month.replaceAll(' ', '_')}',
             employeeId: employee.id,
+            employeeUuid: employee.employeeUuid,
             employeeName: employee.fullName,
             earnedCycle: month,
             totalEarnedAmount: _incentiveResult!.totalEarnedIncentive,

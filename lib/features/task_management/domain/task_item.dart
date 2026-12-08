@@ -30,6 +30,8 @@ class TaskItem {
   final String projectOrOfficeCode;
   final String assignedBy;
   final String assignedTo;
+  final String assignedToUuid;
+  final String assignedByUuid;
   final DateTime createdAt;
   final DateTime startTime;
   final DateTime? endTime;
@@ -50,6 +52,8 @@ class TaskItem {
     required this.projectOrOfficeCode,
     required this.assignedBy,
     required this.assignedTo,
+    this.assignedToUuid = '',
+    this.assignedByUuid = '',
     DateTime? createdAt,
     DateTime? startTime,
     this.endTime,
@@ -167,6 +171,8 @@ class TaskItem {
       'project_or_office_code': projectOrOfficeCode,
       'assigned_by': assignedBy,
       'assigned_to': assignedTo,
+      if (assignedToUuid.isNotEmpty) 'assigned_to_uuid': assignedToUuid,
+      if (assignedByUuid.isNotEmpty) 'assigned_by_uuid': assignedByUuid,
       'created_at': createdAt.toIso8601String(),
       'assigned_at': createdAt.toIso8601String(),
       'start_time': startTime.toIso8601String(),
@@ -210,6 +216,8 @@ class TaskItem {
       projectOrOfficeCode: map['project_or_office_code'] as String? ?? 'GENERAL',
       assignedBy: map['assigned_by'] as String? ?? '',
       assignedTo: map['assigned_to'] as String? ?? '',
+      assignedToUuid: (map['assigned_to_uuid'] ?? map['employee_uuid'] ?? '').toString().trim(),
+      assignedByUuid: (map['assigned_by_uuid'] ?? '').toString().trim(),
       createdAt: created,
       startTime: map['start_time'] != null
           ? DateTime.tryParse(map['start_time'].toString()) ?? created
@@ -236,6 +244,8 @@ class TaskItem {
     String? projectOrOfficeCode,
     String? assignedBy,
     String? assignedTo,
+    String? assignedToUuid,
+    String? assignedByUuid,
     DateTime? createdAt,
     DateTime? startTime,
     DateTime? endTime,
@@ -265,6 +275,8 @@ class TaskItem {
       projectOrOfficeCode: projectOrOfficeCode ?? this.projectOrOfficeCode,
       assignedBy: assignedBy ?? this.assignedBy,
       assignedTo: assignedTo ?? this.assignedTo,
+      assignedToUuid: assignedToUuid ?? this.assignedToUuid,
+      assignedByUuid: assignedByUuid ?? this.assignedByUuid,
       createdAt: effectiveCreated,
       startTime: startTime ?? this.startTime,
       endTime: endTime ?? this.endTime,
